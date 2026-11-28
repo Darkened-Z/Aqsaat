@@ -602,6 +602,26 @@ export default class Devices extends React.Component {
     return { c: C.red, t: `No check-in for ${rel(min)} — app may be removed` };
   };
 
+  // Collapsed row: only what needs the owner's attention.
+  rowFlags = (d) => {
+    const f = [];
+    const latest = this.state.latestVersion;
+    if (d.status === 'lost') f.push([C.red, 'Lost']);
+    else if (d.status === 'released') f.push([C.ink, 'Released']);
+    else if (d.status !== 'deleted') {
+      if (d.current === 'lock') f.push([C.red, 'Locked']);
+      else if (d.current === 'warn') f.push([C.amber, 'Warning']);
+      if (d.lockMode === 'force_unlock') f.push([C.mut, 'Unlocked by shop']);
+      if (d.unlockUntil) f.push([C.amber, 'Temp unlock']);
+      if (d.simChangedAt) f.push([C.red, 'SIM changed']);
+      if (d.callMode === 'shop_only') f.push([C.amber, 'Shop-only calls']);
+      if ((d.commands || []).length) f.push([C.mut, 'Fix pending']);
+      if (!d.claimed) f.push([C.mut, 'Not set up']);
+      else if (d.lastCheckin && Date.now() - new Date(d.lastCheckin).getTime() > 13 * 3600000) f.push([C.amber, 'Quiet']);
+    }
+    return { flags: f, outdated: !!(d.appVersion && latest && d.appVersion < latest) };
+  };
+
   appVersionLabel = (d) => {
     const latest = this.state.latestVersion;
     if (!d.appVersion) return <b style={{ color: C.amber }}>old (no auto-update) — update once from the phone's browser</b>;
@@ -832,25 +852,35 @@ export default class Devices extends React.Component {
           : list.length === 0 ? <div style={{ color: C.mut, textAlign: 'center', padding: '36px 20px', background: '#fff', border: '1px dashed ' + C.line, borderRadius: 14 }}>No devices enrolled yet. Enroll one above to get started.</div>
           : shown.length === 0 ? <div style={{ color: C.mut, textAlign: 'center', padding: '28px 20px', background: '#fff', border: '1px dashed ' + C.line, borderRadius: 14 }}>No {tab} devices.</div>
           : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {shown.map(d => {
+            <div style={{ background: '#fff', border: '1px solid ' + C.line, borderRadius: 8, overflow: 'hidden' }}>
+              {shown.map((d, i) => {
                 const cs = this.connStatus(d);
                 const live = d.claimed && d.status !== 'deleted';
                 const info = d.info;
                 const mode = d.lockMode || 'auto';
+                const open = !!(this.state.openDevs || {})[d.id];
+                const toggle = () => this.setState(s => ({ openDevs: { ...s.openDevs, [d.id]: !open } }));
+                const { flags, outdated } = this.rowFlags(d);
                 return (
-                <div key={d.id} style={{ background: '#fff', border: '1px solid ' + C.line, borderRadius: 8, padding: '14px 16px 4px' }}>
-                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, paddingBottom: 12 }}>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, minWidth: 0 }}>
-                        <span onClick={() => this.openDetail(d)} title="Open details & history" style={{ fontWeight: 700, fontSize: 15, cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: d.label ? C.ink : C.mut }}>{d.label || 'Unnamed phone'}</span>
-                        <button onClick={() => this.rename(d)} style={link}>✏️ Rename</button>
-                      </div>
-                      <div style={{ fontSize: 12, color: C.mut, marginTop: 2 }}>{[d.customer, d.plan].filter(Boolean).join(' · ') || d.id}</div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: cs.c, marginTop: 6 }}>
-                        <span style={{ width: 7, height: 7, borderRadius: 7, background: cs.c }} />{cs.t}
-                      </div>
-                    </div>
+                <div key={d.id} style={{ borderTop: i ? '1px solid ' + C.line : 'none' }}>
+                  <div onClick={toggle} className="row-link" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 14px', cursor: 'pointer', background: open ? '#faf8f2' : '#fff' }}>
+                    <span title={cs.t} style={{ width: 8, height: 8, borderRadius: 8, background: cs.c, flexShrink: 0 }} />
+                    {/* Chips drop under the name when the row is too narrow for both. */}
+                    <span style={{ flex: 1, minWidth: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, rowGap: 4 }}>
+                      <span style={{ flex: '1 1 160px', minWidth: 0, fontWeight: 600, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: d.label ? C.ink : C.mut }}>{d.label || 'Unnamed phone'}</span>
+                      {flags.length ? <span style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                        {flags.map(([c, t]) => <span key={t} style={{ color: c, border: '1px solid ' + c, fontSize: 10.5, fontWeight: 700, padding: '1px 6px', borderRadius: 4, whiteSpace: 'nowrap' }}>{t}</span>)}
+                      </span> : null}
+                    </span>
+                    {d.appVersion ? <span title={outdated ? 'Updates at next check-in' : 'Latest'} style={{ ...mono, fontSize: 11.5, color: outdated ? C.amber : C.mut, flexShrink: 0 }}>{appVersionName(d.appVersion)}{outdated ? ' ↑' : ''}</span> : null}
+                    <span style={{ color: C.mut, fontSize: 12, flexShrink: 0, transform: open ? 'rotate(180deg)' : 'none', transition: 'transform .15s' }}>▾</span>
+                  </div>
+                  {open ? <div style={{ padding: '0 16px 4px', borderTop: '1px solid ' + C.line }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '10px 0' }}>
+                    <span style={{ fontSize: 12, color: C.mut }}>{[d.customer, d.plan].filter(Boolean).join(' · ') || d.id}</span>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: cs.c }}><span style={{ width: 7, height: 7, borderRadius: 7, background: cs.c }} />{cs.t}</span>
+                    <span style={{ flex: 1 }} />
+                    <button onClick={() => this.rename(d)} style={link}>✏️ Rename</button>
                     {badge(d.current)}
                   </div>
 
@@ -922,6 +952,7 @@ export default class Devices extends React.Component {
                     </div>
                   </>)}
                   </div>
+                  </div> : null}
                 </div>
                 );
               })}
