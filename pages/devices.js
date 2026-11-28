@@ -382,8 +382,8 @@ export default class Devices extends React.Component {
       </div>
     );
     return (
-      <div style={{ background: '#fff', border: '1px solid ' + C.line, borderLeft: '4px solid ' + C.red, borderRadius: 8, padding: 16, marginBottom: 14 }}>
-        <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 2 }}>🔓 Money on phones without a lock</div>
+      <div style={{ background: '#fff', border: '1px solid ' + C.line, borderRadius: 8, padding: 16, marginBottom: 14 }}>
+        <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 2 }}>Plans whose phone has no lock</div>
         <div style={{ fontSize: 12, color: C.mut, marginBottom: 12 }}>A lock only goes on a new or reset phone, so lock every phone at sale. بغیر لاک فون پر باقی رقم</div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, marginBottom: 12 }}>
           {stat('Without lock', lakh(cv.unlocked.remaining), `${cv.unlocked.count} plans`, C.red)}
@@ -726,7 +726,10 @@ export default class Devices extends React.Component {
     const counts = { all: 0, active: 0, locked: 0, released: 0, lost: 0, deleted: 0 };
     list.forEach(d => { const c = this.catOf(d); counts[c]++; if (c !== 'deleted') counts.all++; });
     counts.billing = list.filter(d => this.catOf(d) !== 'deleted').length;
-    const tabs = [['all', 'All'], ['active', 'Active'], ['locked', 'Locked'], ['released', 'Released'], ['lost', 'Lost'], ['deleted', 'Deleted'], ['billing', 'Billing']];
+    const cov = this.state.coverage;
+    counts.nolock = cov ? cov.unlocked.count : 0;
+    const tabs = [['all', 'All'], ['active', 'Active'], ['locked', 'Locked'], ['nolock', '🔓 No lock'], ['released', 'Released'], ['lost', 'Lost'], ['deleted', 'Deleted'], ['billing', 'Billing']]
+      .filter(([k]) => k !== 'nolock' || counts.nolock);
     const shown = tab === 'all' ? list.filter(d => this.catOf(d) !== 'deleted') : list.filter(d => this.catOf(d) === tab);
 
     return (
@@ -745,7 +748,6 @@ export default class Devices extends React.Component {
         </div>
 
         {/* Enroll */}
-        {this.renderCoverage()}
         <div style={{ background: '#fff', border: '1px solid ' + C.line, borderRadius: 8, padding: 16, marginBottom: 14 }}>
           <div style={{ fontWeight: 700, marginBottom: 2 }}>Enroll a new phone</div>
           <div style={{ fontSize: 12, color: C.mut, marginBottom: 10 }}><b style={{ color: C.red }}>Required:</b> link the customer's plan so the phone auto-locks on overdue. Then give it a name you'll recognise.</div>
@@ -817,7 +819,7 @@ export default class Devices extends React.Component {
             return (
               <button key={k} onClick={() => this.setState({ tab: k })} style={{ display: 'inline-flex', alignItems: 'center', gap: 7, padding: '6px 12px', borderRadius: 6, fontSize: 13, fontWeight: 600, cursor: 'pointer', background: on ? C.ink : '#fff', color: on ? '#fff' : C.ink, border: '1px solid ' + (on ? C.ink : C.line) }}>
                 {lbl}
-                <span style={{ fontSize: 11, fontWeight: 700, padding: '1px 7px', borderRadius: 10, background: 'transparent', color: on ? '#fff' : C.mut, padding: 0 }}>{counts[k]}</span>
+                <span style={{ fontSize: 11, fontWeight: 700, padding: '1px 7px', borderRadius: 10, background: 'transparent', color: on ? '#fff' : k === 'nolock' ? C.red : C.mut, padding: 0 }}>{counts[k]}</span>
               </button>
             );
           })}
@@ -825,6 +827,7 @@ export default class Devices extends React.Component {
 
         {error ? <div style={{ color: C.red, marginBottom: 12 }}>{error}</div> : null}
         {tab === 'billing' ? this.renderBilling(list)
+          : tab === 'nolock' ? this.renderCoverage()
           : devices === null ? <div style={{ color: C.mut, padding: 20 }}>Loading…</div>
           : list.length === 0 ? <div style={{ color: C.mut, textAlign: 'center', padding: '36px 20px', background: '#fff', border: '1px dashed ' + C.line, borderRadius: 14 }}>No devices enrolled yet. Enroll one above to get started.</div>
           : shown.length === 0 ? <div style={{ color: C.mut, textAlign: 'center', padding: '28px 20px', background: '#fff', border: '1px dashed ' + C.line, borderRadius: 14 }}>No {tab} devices.</div>
