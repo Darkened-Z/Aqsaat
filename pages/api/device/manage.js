@@ -4,6 +4,7 @@ import { evaluate, unlockCode, UNLOCK_CODE_KINDS, LATEST_APP_VERSION } from '../
 import { pokeDevices } from '../../../lib/fcm';
 import { SIM_MODES, simLabels, cleanSimNumber } from '../../../lib/simLock';
 import { newCommand, pending } from '../../../lib/deviceCommands';
+import { lockCoverage } from '../../../lib/lockCoverage';
 
 // Owner-only. GET lists devices with live status + today's unlock code.
 // POST applies an action to one device.
@@ -39,7 +40,7 @@ export default async function handler(req, res) {
       simMode: dev.sim_mode || 'lock', simBaseline: dev.sim_baseline || [], simCurrent: dev.sim_current || null,
       simChangedAt: dev.sim_changed_at, simLabels: dev.sim_labels || {}, info: dev.device_info || null, infoAt: dev.info_at, commands: dev.commands || [],
     }));
-    return res.json({ devices: list, latestVersion: LATEST_APP_VERSION });
+    return res.json({ devices: list, latestVersion: LATEST_APP_VERSION, coverage: lockCoverage(d, devices || []) });
   }
 
   if (req.method === 'POST') {

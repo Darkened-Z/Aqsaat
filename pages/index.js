@@ -4112,6 +4112,23 @@ export default class App extends React.Component {
 
     const active = plans.filter(pl => pl.status === 'active');
     const atRisk = active.filter(pl => pl.schedule.some(s => !s.paid && this.dayDiff(s.dueDate) < -30));
+
+    // Locked vs not: a plan is handed over only once its phone is enrolled in Device Lock.
+    const lockCmp = [{ label: 'With lock', plans: 0, paid: 0, onTime: 0, behind: 0, overdue: 0, atRisk: 0 }, { label: 'Without lock', plans: 0, paid: 0, onTime: 0, behind: 0, overdue: 0, atRisk: 0 }];
+    plans.forEach(pl => {
+      const g = lockCmp[pl.handedOver ? 0 : 1];
+      const grace = (pl.lateFee && pl.lateFee.graceDays) || 0;
+      let behind = false;
+      g.plans++;
+      pl.schedule.forEach(s => {
+        if (s.paid && s.paidDate) {
+          g.paid++;
+          if (Math.round((new Date(s.paidDate) - new Date(s.dueDate)) / 86400000) <= grace) g.onTime++;
+        } else if (!s.paid && this.dayDiff(s.dueDate) < 0) { behind = true; g.overdue += s.amount; }
+      });
+      if (behind) g.behind++;
+      if (pl.status === 'active' && pl.schedule.some(s => !s.paid && this.dayDiff(s.dueDate) < -30)) g.atRisk++;
+    });
     const defaultRate = pct(atRisk.length, active.length);
     const onTimeRate = pct(paidOnTime, paidCount);
 
@@ -4223,6 +4240,33 @@ export default class App extends React.Component {
             ))),
           )),
         sellerRows.some(r => r.name === 'Not set') ? h('div', { style: { fontSize: 11, color: '#7a7663', marginTop: 10 } }, 'Older plans have no salesman. Set it from the plan’s Edit button; new plans ask for it.') : null,
+      ]),
+      h('div', { style: { height: 12 } }),
+      this.card([
+        this.sectionHeader('Lock vs no lock', 'لاک بمقابلہ بغیر لاک', h('button', { onClick: () => this.go('devices'), style: { color: '#0f6b4b', fontWeight: 600, fontSize: 12 } }, 'Device Lock →')),
+        h('div', { style: { overflowX: 'auto' } },
+          h('table', { style: { width: '100%', borderCollapse: 'collapse', minWidth: 420 } },
+            h('thead', null, h('tr', null,
+              h('th', { style: th }, ''), ...lockCmp.map(g => h('th', { key: g.label, style: { ...th, textAlign: 'right' } }, (g === lockCmp[0] ? '🔒 ' : '🔓 ') + g.label)))),
+            h('tbody', null,
+              ...[
+                ['Plans', g => g.plans, null],
+                ['Payments on time', g => g.paid ? pct(g.onTime, g.paid) + '%' : '—', (a, b) => a.paid && b.paid && pct(a.onTime, a.paid) !== pct(b.onTime, b.paid) ? (pct(a.onTime, a.paid) > pct(b.onTime, b.paid) ? 0 : 1) : null],
+                ['Behind right now', g => g.plans ? pct(g.behind, g.plans) + '% · ' + g.behind : '—', (a, b) => a.plans && b.plans && pct(a.behind, a.plans) !== pct(b.behind, b.plans) ? (pct(a.behind, a.plans) < pct(b.behind, b.plans) ? 0 : 1) : null],
+                ['Overdue amount', g => g.overdue ? fmt(g.overdue) : '—', null],
+                ['30+ days late', g => g.atRisk || '—', null],
+              ].map(([label, val, better]) => {
+                const win = better ? better(lockCmp[0], lockCmp[1]) : null;
+                return h('tr', { key: label },
+                  h('td', { style: { ...td, fontWeight: 600 } }, label),
+                  ...lockCmp.map((g, i) => h('td', { key: i, style: { ...num, color: win === i ? '#0f6b4b' : win === 1 - i ? '#a4362b' : undefined, fontWeight: win === i ? 700 : 400 } }, val(g))));
+              }),
+            ),
+          )),
+        h('div', { style: { fontSize: 11, color: '#7a7663', marginTop: 10 } },
+          lockCmp[0].plans < 10
+            ? 'Only ' + lockCmp[0].plans + ' plan' + (lockCmp[0].plans === 1 ? ' has' : 's have') + ' a lock so far, so this comparison firms up as more phones are locked at sale.'
+            : 'Locked = the phone was enrolled in Device Lock at handover. Green = the better side.'),
       ]),
     );
   }
