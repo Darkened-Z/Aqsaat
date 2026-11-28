@@ -3161,6 +3161,7 @@ export default class App extends React.Component {
               )),
         ]),
       ),
+      h('div', { style: { marginTop: 12 } }, this.renderLockCompare()),
       h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', gap: 12, marginTop: 12 } },
         this.card([
           this.sectionHeader('Upcoming this week', 'اس ہفتے', null),
@@ -3203,7 +3204,6 @@ export default class App extends React.Component {
               )),
         ]),
       ),
-      h('div', { style: { marginTop: 12 } }, this.renderLockCompare()),
       (() => {
         const le = this.activeLedger().filter(x => !x.udpiRef && x.category !== 'Udhar' && x.category !== 'Udhar Return' && !this._isPlanLedgerEntry(x));
         const curMonth = this.todayStr().slice(0, 7);
