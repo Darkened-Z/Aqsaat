@@ -863,22 +863,24 @@ export default class Devices extends React.Component {
                 const { flags, outdated } = this.rowFlags(d);
                 return (
                 <div key={d.id} style={{ borderTop: i ? '1px solid ' + C.line : 'none' }}>
-                  <div onClick={toggle} className="row-link" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 14px', cursor: 'pointer', background: open ? '#faf8f2' : '#fff' }}>
-                    <span title={cs.t} style={{ width: 8, height: 8, borderRadius: 8, background: cs.c, flexShrink: 0 }} />
+                  <div onClick={toggle} className="row-link" style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '15px 18px', cursor: 'pointer', background: open ? '#faf8f2' : '#fff' }}>
+                    <span title={cs.t} style={{ width: 10, height: 10, borderRadius: 10, background: cs.c, flexShrink: 0 }} />
                     {/* Chips drop under the name when the row is too narrow for both. */}
-                    <span style={{ flex: 1, minWidth: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, rowGap: 4 }}>
-                      <span style={{ flex: '1 1 160px', minWidth: 0, fontWeight: 600, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: d.label ? C.ink : C.mut }}>{d.label || 'Unnamed phone'}</span>
+                    <span style={{ flex: 1, minWidth: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 10, rowGap: 6 }}>
+                      <span style={{ flex: '1 1 200px', minWidth: 0 }}>
+                        <span style={{ display: 'block', fontWeight: 600, fontSize: 15, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: d.label ? C.ink : C.mut }}>{d.label || 'Unnamed phone'}</span>
+                        <span style={{ display: 'block', fontSize: 12, color: C.mut, marginTop: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{[d.customer, d.plan, cs.t].filter(Boolean).join(' · ')}</span>
+                      </span>
                       {flags.length ? <span style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                        {flags.map(([c, t]) => <span key={t} style={{ color: c, border: '1px solid ' + c, fontSize: 10.5, fontWeight: 700, padding: '1px 6px', borderRadius: 4, whiteSpace: 'nowrap' }}>{t}</span>)}
+                        {flags.map(([c, t]) => <span key={t} style={{ color: c, border: '1px solid ' + c, fontSize: 11, fontWeight: 700, padding: '2px 7px', borderRadius: 4, whiteSpace: 'nowrap' }}>{t}</span>)}
                       </span> : null}
                     </span>
-                    {d.appVersion ? <span title={outdated ? 'Updates at next check-in' : 'Latest'} style={{ ...mono, fontSize: 11.5, color: outdated ? C.amber : C.mut, flexShrink: 0 }}>{appVersionName(d.appVersion)}{outdated ? ' ↑' : ''}</span> : null}
+                    {d.appVersion ? <span title={outdated ? 'Updates at next check-in' : 'Latest'} style={{ ...mono, fontSize: 12.5, color: outdated ? C.amber : C.mut, flexShrink: 0 }}>{appVersionName(d.appVersion)}{outdated ? ' ↑' : ''}</span> : null}
                     <span style={{ color: C.mut, fontSize: 12, flexShrink: 0, transform: open ? 'rotate(180deg)' : 'none', transition: 'transform .15s' }}>▾</span>
                   </div>
                   {open ? <div style={{ padding: '0 16px 4px', borderTop: '1px solid ' + C.line }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '10px 0' }}>
-                    <span style={{ fontSize: 12, color: C.mut }}>{[d.customer, d.plan].filter(Boolean).join(' · ') || d.id}</span>
-                    <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: cs.c }}><span style={{ width: 7, height: 7, borderRadius: 7, background: cs.c }} />{cs.t}</span>
+                    <span style={{ ...mono, fontSize: 11, color: C.mut }}>{d.id}</span>
                     <span style={{ flex: 1 }} />
                     <button onClick={() => this.rename(d)} style={link}>✏️ Rename</button>
                     {badge(d.current)}
