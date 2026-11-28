@@ -317,7 +317,7 @@ export default class Devices extends React.Component {
       const resp = await this.api('GET');
       if (!resp.ok) throw new Error((await resp.json()).error || 'load failed');
       const j = await resp.json();
-      this.setState({ devices: j.devices, latestVersion: j.latestVersion, error: '' });
+      this.setState({ devices: j.devices, latestVersion: j.latestVersion, coverage: j.coverage || null, error: '' });
     } catch (e) { this.setState({ error: e.message }); }
   };
 
@@ -362,6 +362,48 @@ export default class Devices extends React.Component {
           </div>
         ))}
         {log ? <pre style={{ margin: 0, fontSize: 11, color: C.ink, whiteSpace: 'pre-wrap', wordBreak: 'break-word', background: '#faf8f2', padding: 8, borderRadius: 6 }}>{log}</pre> : null}
+      </div>
+    );
+  };
+
+  // The book on phones without a lock: shown first so it's the number the owner sees daily.
+  renderCoverage = () => {
+    const cv = this.state.coverage;
+    if (!cv || !(cv.locked.count + cv.unlocked.count)) return null;
+    const rs = n => 'Rs ' + Math.round(n).toLocaleString('en-PK');
+    const lakh = n => n >= 100000 ? 'Rs ' + (n / 100000).toFixed(n >= 1000000 ? 1 : 2).replace(/\.?0+$/, '') + ' lakh' : rs(n);
+    const total = cv.locked.remaining + cv.unlocked.remaining;
+    const pctLocked = total ? Math.round(cv.locked.remaining / total * 100) : 0;
+    const stat = (label, value, sub, color) => (
+      <div style={{ flex: '1 1 150px', minWidth: 0 }}>
+        <div style={{ fontSize: 11, fontWeight: 700, color: C.mut, textTransform: 'uppercase', letterSpacing: '.03em' }}>{label}</div>
+        <div style={{ fontSize: 20, fontWeight: 800, color, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
+        <div style={{ fontSize: 12, color: C.mut }}>{sub}</div>
+      </div>
+    );
+    return (
+      <div style={{ background: '#fff', border: '1px solid ' + C.line, borderLeft: '4px solid ' + C.red, borderRadius: 8, padding: 16, marginBottom: 14 }}>
+        <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 2 }}>🔓 Money on phones without a lock</div>
+        <div style={{ fontSize: 12, color: C.mut, marginBottom: 12 }}>A lock only goes on a new or reset phone, so lock every phone at sale. بغیر لاک فون پر باقی رقم</div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, marginBottom: 12 }}>
+          {stat('Without lock', lakh(cv.unlocked.remaining), `${cv.unlocked.count} plans`, C.red)}
+          {stat('Late, no lock', lakh(cv.lateUnlocked.overdue) + ' due', `${cv.lateUnlocked.count} plans · ${lakh(cv.lateUnlocked.remaining)} left on them`, C.red)}
+          {stat('With lock', lakh(cv.locked.remaining), `${cv.locked.count} plans${cv.lateLocked.count ? ` · ${cv.lateLocked.count} late (auto-lock)` : ''}`, C.green)}
+        </div>
+        <div style={{ height: 8, borderRadius: 4, background: '#f6dcd8', overflow: 'hidden', marginBottom: 4 }}>
+          <div style={{ width: pctLocked + '%', minWidth: pctLocked ? 4 : 0, height: '100%', background: C.green }} />
+        </div>
+        <div style={{ fontSize: 12, color: C.mut, marginBottom: cv.late.length ? 12 : 0 }}>Only {pctLocked}% of the money still due is protected by a lock.</div>
+        {cv.late.length ? <>
+          <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Late, and no lock to make them pay:</div>
+          {cv.late.map(x => (
+            <div key={x.planId} style={{ display: 'flex', gap: 8, fontSize: 13, padding: '5px 0', borderTop: '1px solid ' + C.line }}>
+              <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.customer || 'Customer'}{x.voucherNo ? <span style={{ color: C.mut }}> · {x.voucherNo}</span> : null}</span>
+              <span style={{ color: C.mut }}>{x.daysLate}d late</span>
+              <b style={{ color: C.red, fontVariantNumeric: 'tabular-nums' }}>{rs(x.overdue)}</b>
+            </div>
+          ))}
+        </> : null}
       </div>
     );
   };
@@ -703,6 +745,7 @@ export default class Devices extends React.Component {
         </div>
 
         {/* Enroll */}
+        {this.renderCoverage()}
         <div style={{ background: '#fff', border: '1px solid ' + C.line, borderRadius: 8, padding: 16, marginBottom: 14 }}>
           <div style={{ fontWeight: 700, marginBottom: 2 }}>Enroll a new phone</div>
           <div style={{ fontSize: 12, color: C.mut, marginBottom: 10 }}><b style={{ color: C.red }}>Required:</b> link the customer's plan so the phone auto-locks on overdue. Then give it a name you'll recognise.</div>
