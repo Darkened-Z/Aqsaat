@@ -246,10 +246,15 @@ export default class App extends React.Component {
     const deep = ['devices', 'audit', 'recovery', 'automation', 'stock'].includes(startRoute) ? { route: startRoute } : {};
     if (startRoute) window.history.replaceState(null, '', '/');
     this.setState({ darkMode: dm, savedPin: pin, pinLocked: !!pin, ...deep, ...(forceUdhar ? { route: 'udharbook' } : {}) }, this.initAuth);
+    fetch('/api/pin-skip').then(r => r.json()).then(j => {
+      if (!j.skip) return;
+      this._pinSkip = this._pinUnlocked = true;
+      this.setState({ pinLocked: false });
+    }).catch(() => {});
     this._onVisibility = () => {
       // Realtime keeps an open tab current; only refetch after a real absence.
       if (document.visibilityState === 'hidden') { this._hiddenAt = Date.now(); return; }
-      if (this.state.savedPin && this._hiddenAt && Date.now() - this._hiddenAt > 5 * 60000) { this._pinUnlocked = false; this.setState({ pinLocked: true, enteredPin: '', pinLockError: false }); }
+      if (this.state.savedPin && !this._pinSkip && this._hiddenAt && Date.now() - this._hiddenAt > 5 * 60000) { this._pinUnlocked = false; this.setState({ pinLocked: true, enteredPin: '', pinLockError: false }); }
       if (Date.now() - (this._hiddenAt || 0) > 60000) this._refetchCloud();
     };
     document.addEventListener('visibilitychange', this._onVisibility);
@@ -1819,7 +1824,7 @@ export default class App extends React.Component {
   requirePin = (action) => {
     // Salesman logins never get past an owner gate on their own.
     if (!this.state.savedPin && this._isSalesman()) { alert('Owner only — ask the owner to do this.\nیہ صرف مالک کر سکتا ہے۔'); return; }
-    if (!this.state.savedPin) { action(); return; }
+    if (!this.state.savedPin || (this._pinSkip && !this._isSalesman())) { action(); return; }
     this.setState({ pinModal: { open: true, callback: action, error: '' }, pinModalInput: '' });
   };
   submitPinModal = () => {
