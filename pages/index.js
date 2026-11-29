@@ -4682,7 +4682,10 @@ export default class App extends React.Component {
     const filter = this.state.ledgerFilter;
     const monthFilter = this.state.ledgerMonthFilter;
     const search = (this.state.ledgerSearch || '').toLowerCase();
-    const curMonth = this.todayStr().slice(0, 7);
+    // The month chips pick which month the cards, categories and their pop-ups show.
+    const curMonth = monthFilter || this.todayStr().slice(0, 7);
+    const monthName = monthFilter ? new Date(monthFilter + '-01').toLocaleDateString('en-PK', { month: 'short', year: 'numeric' }) : 'This Month';
+    const monthUr = monthFilter ? monthName : 'اس ماہ';
 
     const filtered = entries.filter(le => {
       if (filter !== 'all' && le.type !== filter) return false;
@@ -4797,21 +4800,21 @@ export default class App extends React.Component {
           return true;
         });
       } else if (type === 'this_month_expenses') {
-        modalTitle = 'This Month Expenses';
+        modalTitle = monthName + ' Expenses';
         modalTitleUr = 'اس ماہ کے اخراجات';
         modalColor = '#b91c1c';
         modalBg = '#fef2f2';
 
         list = noUdharEntries.filter(le => le.type === 'expense' && le.date.startsWith(curMonth));
       } else if (type === 'this_month_income') {
-        modalTitle = 'This Month Income';
+        modalTitle = monthName + ' Income';
         modalTitleUr = 'اس ماہ کی آمدنی';
         modalColor = '#0f6b4b';
         modalBg = '#f0fdf4';
 
         list = noUdharEntries.filter(le => le.type === 'income' && le.date.startsWith(curMonth));
       } else if (type === 'this_month_net') {
-        modalTitle = 'This Month Net Overview';
+        modalTitle = monthName + ' Net Overview';
         modalTitleUr = 'اس ماہ کا مکمل حساب کتاب';
         modalColor = sum.net >= 0 ? '#0f6b4b' : '#b91c1c';
         modalBg = sum.net >= 0 ? '#f0fdf4' : '#fef2f2';
@@ -4960,26 +4963,26 @@ export default class App extends React.Component {
       h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 10, marginBottom: 14 } },
         this.card([
           h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' } },
-            h('div', { style: { fontSize: 10, fontWeight: 700, color: '#7a7663', textTransform: 'uppercase', letterSpacing: '0.05em' } }, 'This Month Income'),
+            h('div', { style: { fontSize: 10, fontWeight: 700, color: '#7a7663', textTransform: 'uppercase', letterSpacing: '0.05em' } }, monthName + ' Income'),
             h('div', { style: { fontSize: 10, color: '#0f6b4b', fontWeight: 700 } }, 'View ›')
           ),
-          h('div', { className: 'ur', style: { fontSize: 11, color: '#7a7663' } }, 'اس ماہ آمدنی'),
+          h('div', { className: 'ur', style: { fontSize: 11, color: '#7a7663' } }, monthUr + ' آمدنی'),
           h('div', { className: 'mono', style: { fontSize: 20, fontWeight: 800, color: '#0f6b4b', marginTop: 4 } }, this.fmtPKR(sum.inc)),
         ], { onClick: () => this.setState({ ledgerDetailModal: { type: 'this_month_income' } }), cursor: 'pointer' }),
         this.card([
           h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' } },
-            h('div', { style: { fontSize: 10, fontWeight: 700, color: '#7a7663', textTransform: 'uppercase', letterSpacing: '0.05em' } }, 'This Month Expenses'),
+            h('div', { style: { fontSize: 10, fontWeight: 700, color: '#7a7663', textTransform: 'uppercase', letterSpacing: '0.05em' } }, monthName + ' Expenses'),
             h('div', { style: { fontSize: 10, color: '#b91c1c', fontWeight: 700 } }, 'View ›')
           ),
-          h('div', { className: 'ur', style: { fontSize: 11, color: '#7a7663' } }, 'اس ماہ اخراجات'),
+          h('div', { className: 'ur', style: { fontSize: 11, color: '#7a7663' } }, monthUr + ' اخراجات'),
           h('div', { className: 'mono', style: { fontSize: 20, fontWeight: 800, color: '#b91c1c', marginTop: 4 } }, this.fmtPKR(sum.exp)),
         ], { onClick: () => this.setState({ ledgerDetailModal: { type: 'this_month_expenses' } }), cursor: 'pointer' }),
         this.card([
           h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' } },
-            h('div', { style: { fontSize: 10, fontWeight: 700, color: '#7a7663', textTransform: 'uppercase', letterSpacing: '0.05em' } }, 'This Month Net'),
+            h('div', { style: { fontSize: 10, fontWeight: 700, color: '#7a7663', textTransform: 'uppercase', letterSpacing: '0.05em' } }, monthName + ' Net'),
             h('div', { style: { fontSize: 10, color: sum.net >= 0 ? '#0f6b4b' : '#b91c1c', fontWeight: 700 } }, 'View ›')
           ),
-          h('div', { className: 'ur', style: { fontSize: 11, color: '#7a7663' } }, 'اس ماہ خالص'),
+          h('div', { className: 'ur', style: { fontSize: 11, color: '#7a7663' } }, monthUr + ' خالص'),
           h('div', { className: 'mono', style: { fontSize: 20, fontWeight: 800, color: sum.net >= 0 ? '#0f6b4b' : '#b91c1c', marginTop: 4 } }, (sum.net >= 0 ? '+' : '-') + ' ' + this.fmtPKR(Math.abs(sum.net))),
         ], { onClick: () => this.setState({ ledgerDetailModal: { type: 'this_month_net' } }), cursor: 'pointer' }),
       ),
@@ -5066,7 +5069,7 @@ export default class App extends React.Component {
           );
         }),
         catList.length === 0 ? h('div', { key: 'nocat', style: { padding: '12px 0', color: '#7a7663', fontSize: 13 } },
-          catScope === 'month' ? 'No entries this month. Switch to Overall to see earlier ones.' : 'No entries yet.') : null,
+          catScope === 'month' ? 'No entries in ' + (monthFilter ? monthName : 'this month') + '. Switch to Overall to see earlier ones.' : 'No entries yet.') : null,
       ]),
       h('div', { style: { height: 12 } }),
       this.card([
