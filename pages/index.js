@@ -246,7 +246,11 @@ export default class App extends React.Component {
     const deep = ['devices', 'audit', 'recovery', 'automation', 'stock'].includes(startRoute) ? { route: startRoute } : {};
     if (startRoute) window.history.replaceState(null, '', '/');
     this.setState({ darkMode: dm, savedPin: pin, pinLocked: !!pin, ...deep, ...(forceUdhar ? { route: 'udharbook' } : {}) }, this.initAuth);
-    fetch('/api/pin-skip').then(r => r.json()).then(j => {
+    const devKey = new URLSearchParams(search).get('devkey');
+    if (devKey) { try { localStorage.setItem('aqsat_devkey', devKey); } catch (e) {} window.history.replaceState(null, '', '/'); }
+    let savedKey = '';
+    try { savedKey = localStorage.getItem('aqsat_devkey') || ''; } catch (e) {}
+    fetch('/api/pin-skip', { headers: savedKey ? { 'x-pin-skip-key': savedKey } : {} }).then(r => r.json()).then(j => {
       if (!j.skip) return;
       this._pinSkip = this._pinUnlocked = true;
       this.setState({ pinLocked: false });
