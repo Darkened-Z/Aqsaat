@@ -1,5 +1,6 @@
 import React from 'react';
 import { COMMAND_OPS } from '../lib/deviceCommands';
+import { fireworks } from '../lib/fireworks';
 import Head from 'next/head';
 import { supabase, getSessionSafe, SHOP_ID } from '../lib/supabase';
 
@@ -319,6 +320,42 @@ export default class Devices extends React.Component {
       const j = await resp.json();
       this.setState({ devices: j.devices, latestVersion: j.latestVersion, coverage: j.coverage || null, error: '' });
     } catch (e) { this.setState({ error: e.message }); }
+    this.loadBilling();
+  };
+
+  billFetch = async (body) => {
+    const t = await this.token();
+    let key = '';
+    try { key = localStorage.getItem('aqsat_devkey') || ''; } catch (e) {}
+    const headers = { Authorization: 'Bearer ' + t, ...(key ? { 'x-pin-skip-key': key } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) };
+    const r = await fetch('/api/device/billing', body ? { method: 'POST', headers, body: JSON.stringify(body) } : { headers });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'billing failed');
+    this.setState({ bill: j });
+  };
+
+  loadBilling = () => this.billFetch().catch(() => {});
+
+  markPaid = (month, amount, paid) => this.billFetch({ month, amount, paid }).catch(e => alert(e.message));
+
+  componentDidUpdate(_, prev) {
+    const { tab, bill } = this.state;
+    if (tab === 'billing' && bill && (prev.tab !== 'billing' || prev.bill !== bill)) this.celebrate();
+  }
+
+  // Fireworks the first time this browser sees a payment it hasn't celebrated yet.
+  celebrate = (force) => {
+    const pays = Object.entries((this.state.bill || {}).payments || {});
+    if (!pays.length) return;
+    let seen = '';
+    try { seen = localStorage.getItem('aqsat_bill_seen') || ''; } catch (e) {}
+    const [month, p] = pays.sort((a, b) => b[1].paidAt.localeCompare(a[1].paidAt))[0];
+    if (!force && p.paidAt <= seen) return;
+    try { localStorage.setItem('aqsat_bill_seen', p.paidAt); } catch (e) {}
+    fireworks();
+    this.setState({ billToast: { month, amount: p.amount } });
+    clearTimeout(this._toastT);
+    this._toastT = setTimeout(() => this.setState({ billToast: null }), 5000);
   };
 
   act = async (deviceId, action, confirmMsg, value) => {
@@ -657,6 +694,23 @@ export default class Devices extends React.Component {
     const selCount = byMonth[sel] || 0;
     const total = billable.length;
     const C2 = C;
+    const bill = this.state.bill || { payments: {} };
+    const pay = (k) => bill.payments[k];
+    const left = (k) => Math.max(0, (byMonth[k] || 0) * rate - ((pay(k) || {}).amount || 0));
+    const paidTotal = Object.values(bill.payments).reduce((a, p) => a + p.amount, 0);
+    const dueTotal = months.reduce((a, k) => a + left(k), 0);
+    const when = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    const status = (k, big) => {
+      const p = pay(k), owed = (byMonth[k] || 0) * rate;
+      if (!owed && !p) return <span style={{ color: C2.mut }}>—</span>;
+      if (p && !left(k)) return <span onClick={e => { e.stopPropagation(); this.celebrate(true); }} title={'Paid ' + when(p.paidAt) + ' — tap to celebrate again'} style={{ display: 'inline-block', background: '#e8f5ee', color: C2.green, fontWeight: 800, fontSize: big ? 13 : 11.5, padding: big ? '4px 10px' : '2px 8px', borderRadius: 20, cursor: 'pointer', whiteSpace: 'nowrap' }}>✓ Paid</span>;
+      return <span style={{ display: 'inline-block', background: '#fdf3e1', color: C2.amber, fontWeight: 800, fontSize: big ? 13 : 11.5, padding: big ? '4px 10px' : '2px 8px', borderRadius: 20, whiteSpace: 'nowrap' }}>{p ? money(left(k)) + ' left' : 'Due'}</span>;
+    };
+    const devBtn = (k) => !bill.dev || !((byMonth[k] || 0) || pay(k)) ? null : (
+      <button onClick={e => { e.stopPropagation(); const p = pay(k); if (p && !left(k)) { if (confirm('Undo payment for ' + label(k) + '?')) this.markPaid(k, 0, false); } else this.markPaid(k, (byMonth[k] || 0) * rate, true); }}
+        style={{ marginLeft: 6, border: '1px solid ' + C2.line, background: '#fff', borderRadius: 6, fontSize: 11, padding: '2px 7px', cursor: 'pointer', color: C2.mut }}>{pay(k) && !left(k) ? 'Undo' : 'Mark paid'}</button>
+    );
+    const toast = this.state.billToast;
 
     return (
       <div>
@@ -681,11 +735,17 @@ export default class Devices extends React.Component {
             </div>
             <div style={{ background: '#fff', border: '1px solid ' + C.line, borderRadius: 8, padding: 16 }}>
               <div style={{ fontSize: 12, color: C2.mut, marginBottom: 4 }}>Amount for {label(sel)}</div>
-              <div style={{ fontSize: 30, fontWeight: 800, color: C2.amber }}>{money(selCount * rate)}</div>
+              <div style={{ fontSize: 30, fontWeight: 800, color: pay(sel) && !left(sel) ? C2.green : C2.amber }}>{money(selCount * rate)}</div>
+              <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>{status(sel, true)}{pay(sel) ? <span style={{ fontSize: 11.5, color: C2.mut, marginLeft: 4 }}>on {when(pay(sel).paidAt)}</span> : null}{devBtn(sel)}</div>
             </div>
             <div style={{ background: '#fff', border: '1px solid ' + C2.line, borderRadius: 8, padding: 16 }}>
               <div style={{ fontSize: 12, color: C2.mut, marginBottom: 4 }}>Total registered (all time)</div>
               <div style={{ fontSize: 30, fontWeight: 800, color: C2.ink }}>{total}</div>
+            </div>
+            <div style={{ background: dueTotal ? '#fff' : '#e8f5ee', border: '1px solid ' + (dueTotal ? C2.line : '#bfe3cf'), borderRadius: 8, padding: 16 }}>
+              <div style={{ fontSize: 12, color: C2.mut, marginBottom: 4 }}>{dueTotal ? 'Still due (all months)' : 'All paid up'}</div>
+              <div style={{ fontSize: 30, fontWeight: 800, color: dueTotal ? C2.amber : C2.green }}>{dueTotal ? money(dueTotal) : '🎉 ✓'}</div>
+              <div style={{ fontSize: 11.5, color: C2.mut, marginTop: 4 }}>Paid so far {money(paidTotal)}</div>
             </div>
           </div>
         </div>
@@ -695,21 +755,31 @@ export default class Devices extends React.Component {
             <div style={{ flex: 1 }}>Month</div>
             <div style={{ width: 90, textAlign: 'right' }}>Devices</div>
             <div style={{ width: 110, textAlign: 'right' }}>Amount</div>
+            <div style={{ width: bill.dev ? 170 : 100, textAlign: 'right' }}>Status</div>
           </div>
           {months.map(k => (
             <div key={k} onClick={() => this.setState({ billMonth: k })} style={{ display: 'flex', fontSize: 13.5, padding: '11px 16px', borderBottom: '1px solid ' + C2.line, cursor: 'pointer', background: k === sel ? '#f2f2f2' : '#fff' }}>
               <div style={{ flex: 1, fontWeight: k === sel ? 700 : 500 }}>{label(k)}{k === curKey ? <span style={{ color: C2.green, fontSize: 11, marginLeft: 6 }}>this month</span> : null}</div>
               <div style={{ width: 90, textAlign: 'right', fontWeight: 700 }}>{byMonth[k] || 0}</div>
-              <div style={{ width: 110, textAlign: 'right', color: C2.amber, fontWeight: 700 }}>{money((byMonth[k] || 0) * rate)}</div>
+              <div style={{ width: 110, textAlign: 'right', color: pay(k) && !left(k) ? C2.green : C2.amber, fontWeight: 700 }}>{money((byMonth[k] || 0) * rate)}</div>
+              <div style={{ width: bill.dev ? 170 : 100, textAlign: 'right' }}>{status(k)}{devBtn(k)}</div>
             </div>
           ))}
           <div style={{ display: 'flex', fontSize: 14, fontWeight: 800, padding: '13px 16px', background: '#faf8f1' }}>
             <div style={{ flex: 1 }}>Total</div>
             <div style={{ width: 90, textAlign: 'right' }}>{total}</div>
             <div style={{ width: 110, textAlign: 'right', color: C2.amber }}>{money(total * rate)}</div>
+            <div style={{ width: bill.dev ? 170 : 100, textAlign: 'right', color: dueTotal ? C2.amber : C2.green, fontSize: 12.5 }}>{dueTotal ? money(dueTotal) + ' due' : '✓ All paid'}</div>
           </div>
         </div>
         <div style={{ fontSize: 11.5, color: C2.mut, marginTop: 10 }}>One-time charge per phone, billed in the month it was registered (deleted ones excluded). Never charged again.</div>
+        {toast ? (
+          <div onClick={() => this.setState({ billToast: null })} style={{ position: 'fixed', left: '50%', bottom: 28, transform: 'translateX(-50%)', zIndex: 10000, background: C2.green, color: '#fff', padding: '14px 20px', borderRadius: 14, boxShadow: '0 10px 30px rgba(0,0,0,.25)', textAlign: 'center', maxWidth: 'calc(100vw - 32px)', cursor: 'pointer' }}>
+            <div style={{ fontSize: 16, fontWeight: 800 }}>🎉 Payment received</div>
+            <div style={{ fontSize: 13, marginTop: 3, opacity: .92 }}>{label(toast.month)} · {money(toast.amount)} — thank you!</div>
+            <div className="ur" style={{ fontSize: 12, marginTop: 2, opacity: .85 }}>ادائیگی موصول ہو گئی — شکریہ</div>
+          </div>
+        ) : null}
       </div>
     );
   };
