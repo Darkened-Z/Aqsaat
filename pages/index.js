@@ -6309,7 +6309,7 @@ export default class App extends React.Component {
     const filterTab = (label, ur, val, count, totalAmt) => h('button', { key: val, onClick: () => this.setState({ udharFilter: val }), style: { flex: 1, padding: '10px 4px', borderRadius: 10, fontSize: 12, fontWeight: 700, background: filter === val ? '#0f6b4f' : 'transparent', color: filter === val ? '#fff' : '#8b978f', border: 'none', transition: 'all .15s', position: 'relative' } },
       h('div', {}, label),
       h('div', { className: 'ur', style: { fontSize: 10, marginTop: 1 } }, ur),
-      totalAmt > 0 ? h('div', { className: 'mono', style: { fontSize: 10, marginTop: 2, fontWeight: 800, opacity: filter === val ? 1 : 0.7 } }, this.fmtPKR(totalAmt)) : null,
+      totalAmt > 0 ? h('div', { className: 'round', style: { fontSize: 10, marginTop: 2, fontWeight: 800, opacity: filter === val ? 1 : 0.7 } }, this.fmtPKR(totalAmt)) : null,
       count > 0 ? h('span', { style: { position: 'absolute', top: 4, right: 8, background: filter === val ? '#fff' : '#eef1ec', color: filter === val ? '#0f6b4f' : '#8b978f', fontSize: 9, fontWeight: 800, padding: '1px 5px', borderRadius: 10 } }, count) : null,
     );
 
@@ -6349,7 +6349,7 @@ export default class App extends React.Component {
           overdueParties.slice(0, 3).map(p => h('div', { key: p.name, onClick: () => this.setState({ udharPerson: p.name }), style: { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', background: '#f4f1e6', borderRadius: 10, cursor: 'pointer', fontSize: 12 } },
             h('div', { style: { width: 28, height: 28, borderRadius: 8, background: getAvatarColor(p.name) + '18', color: getAvatarColor(p.name), display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 10, flexShrink: 0 } }, initials(p.name)),
             h('div', { style: { flex: 1, fontWeight: 600, color: '#16211c' } }, p.name),
-            h('div', { className: 'mono', style: { fontWeight: 700, color: '#c0392b', fontSize: 13 } }, this.fmtPKR(p.balance)),
+            h('div', { className: 'round', style: { fontWeight: 700, color: '#c0392b', fontSize: 13 } }, this.fmtPKR(p.balance)),
           )),
         ),
       ) : null,
@@ -6526,7 +6526,7 @@ export default class App extends React.Component {
       ),
       h('div', { style: { background: balance > 0 ? '#fef2f2' : balance < 0 ? '#f0fdf4' : '#f4f1e6', borderRadius: 18, padding: '20px', textAlign: 'center', marginBottom: 14, borderLeft: '5px solid ' + (balance > 0 ? '#b91c1c' : balance < 0 ? '#0f6b4b' : '#7a7663') } },
         h('div', { style: { fontSize: 11, fontWeight: 700, color: balance > 0 ? '#b91c1c' : balance < 0 ? '#0f6b4b' : '#7a7663', textTransform: 'uppercase', letterSpacing: '0.08em' } }, balance > 0 ? 'You will get / آپ کو ملیں گے' : balance < 0 ? 'You will give / آپ نے دینے ہیں' : 'All clear / برابر ✓'),
-        h('div', { className: 'mono', style: { fontSize: 36, fontWeight: 800, color: balance > 0 ? '#b91c1c' : balance < 0 ? '#0f6b4b' : '#0f6b4b', marginTop: 6 } }, this.fmtPKR(Math.abs(balance))),
+        h('div', { className: 'round', style: { fontSize: 36, fontWeight: 800, color: balance > 0 ? '#b91c1c' : balance < 0 ? '#0f6b4b' : '#0f6b4b', marginTop: 6 } }, this.fmtPKR(Math.abs(balance))),
         h('div', { style: { display: 'flex', justifyContent: 'center', gap: 20, marginTop: 10, fontSize: 12, color: '#7a7663' } },
           h('span', {}, '↑ Gave: ', h('strong', { style: { color: '#b91c1c' } }, this.fmtPKR(lent))),
           h('span', {}, '↓ Got: ', h('strong', { style: { color: '#0f6b4b' } }, this.fmtPKR(borrowed))),
@@ -6548,11 +6548,11 @@ export default class App extends React.Component {
       ) : null,
       h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 6, marginBottom: 12 } },
         h('div', { style: { background: '#fff', borderRadius: 10, padding: '8px 6px', textAlign: 'center', border: '1px solid #e6eae5' } },
-          h('div', { className: 'mono', style: { fontSize: 14, fontWeight: 800, color: '#c0392b' } }, this.fmtPKR(totalGaveAll)),
+          h('div', { className: 'round', style: { fontSize: 14, fontWeight: 800, color: '#c0392b' } }, this.fmtPKR(totalGaveAll)),
           h('div', { style: { fontSize: 8, color: '#8b978f', fontWeight: 600, marginTop: 2, textTransform: 'uppercase' } }, 'Total Gave'),
         ),
         h('div', { style: { background: '#fff', borderRadius: 10, padding: '8px 6px', textAlign: 'center', border: '1px solid #e6eae5' } },
-          h('div', { className: 'mono', style: { fontSize: 14, fontWeight: 800, color: '#0f6b4f' } }, this.fmtPKR(totalGotAll)),
+          h('div', { className: 'round', style: { fontSize: 14, fontWeight: 800, color: '#0f6b4f' } }, this.fmtPKR(totalGotAll)),
           h('div', { style: { fontSize: 8, color: '#8b978f', fontWeight: 600, marginTop: 2, textTransform: 'uppercase' } }, 'Total Got'),
         ),
         h('div', { style: { background: '#fff', borderRadius: 10, padding: '8px 6px', textAlign: 'center', border: '1px solid #e6eae5' } },
@@ -6560,7 +6560,7 @@ export default class App extends React.Component {
           h('div', { style: { fontSize: 8, color: '#8b978f', fontWeight: 600, marginTop: 2, textTransform: 'uppercase' } }, 'Settled'),
         ),
         h('div', { style: { background: '#fff', borderRadius: 10, padding: '8px 6px', textAlign: 'center', border: '1px solid #e6eae5' } },
-          h('div', { className: 'mono', style: { fontSize: 14, fontWeight: 800, color: '#16211c' } }, this.fmtPKR(avgAmount)),
+          h('div', { className: 'round', style: { fontSize: 14, fontWeight: 800, color: '#16211c' } }, this.fmtPKR(avgAmount)),
           h('div', { style: { fontSize: 8, color: '#8b978f', fontWeight: 600, marginTop: 2, textTransform: 'uppercase' } }, 'Avg Txn'),
         ),
       ),
@@ -6666,9 +6666,9 @@ export default class App extends React.Component {
                   ) : null,
                 ),
                 h('div', { style: { textAlign: 'right', flexShrink: 0 } },
-                  h('div', { className: 'mono', style: { fontWeight: 800, fontSize: 14, color: isLent ? '#c0392b' : '#0f6b4f' } }, (isLent ? '-' : '+') + this.fmtPKR(u.amount)),
+                  h('div', { className: 'round', style: { fontWeight: 800, fontSize: 14, color: isLent ? '#c0392b' : '#0f6b4f' } }, (isLent ? '-' : '+') + this.fmtPKR(u.amount)),
                   u.returned ? h('div', { style: { fontSize: 10, color: '#0f6b4f', fontWeight: 600 } }, '✓ Settled')
-                    : h('div', { className: 'mono', style: { fontSize: 10, color: '#8b978f', marginTop: 1 } }, 'Bal: ' + this.fmtPKR(runBal)),
+                    : h('div', { className: 'round', style: { fontSize: 10, color: '#8b978f', marginTop: 1 } }, 'Bal: ' + this.fmtPKR(runBal)),
                 ),
                 h('div', { style: { display: 'flex', flexDirection: 'column', gap: 3, flexShrink: 0 } },
                   !u.returned ? h('button', { onClick: (e) => { e.stopPropagation(); this.markUdpiReturned(u.id); }, title: 'Settle amount', style: { padding: '4px 7px', borderRadius: 6, background: '#e8f5e9', color: '#0f6b4f', fontSize: 10, fontWeight: 700, border: 'none' } }, '₹') : null,
@@ -8224,17 +8224,17 @@ export default class App extends React.Component {
               <div style={{ display: 'flex', marginTop: 10, background: 'rgba(255,255,255,.12)', borderRadius: 11, overflow: 'hidden' }}>
                 <div style={{ flex: 1, padding: '8px 12px' }}>
                   <div style={{ fontSize: 9.5, fontWeight: 600, opacity: .72, letterSpacing: '.3px' }}>YOU WILL GET</div>
-                  <div style={{ fontSize: 17, fontWeight: 800, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>{this.fmtPKR(ubReceivable)}</div>
+                  <div className="round" style={{ fontSize: 17, fontWeight: 800, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>{this.fmtPKR(ubReceivable)}</div>
                 </div>
                 <div style={{ width: 1, background: 'rgba(255,255,255,.18)' }} />
                 <div style={{ flex: 1, padding: '8px 12px' }}>
                   <div style={{ fontSize: 9.5, fontWeight: 600, opacity: .72, letterSpacing: '.3px' }}>YOU WILL GIVE</div>
-                  <div style={{ fontSize: 17, fontWeight: 800, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>{this.fmtPKR(ubPayable)}</div>
+                  <div className="round" style={{ fontSize: 17, fontWeight: 800, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>{this.fmtPKR(ubPayable)}</div>
                 </div>
               </div>
               <div style={{ marginTop: 6, background: 'rgba(255,255,255,.18)', borderRadius: 10, padding: '7px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div style={{ fontSize: 10, fontWeight: 600, opacity: .82 }}>NET BALANCE / بقایا</div>
-                <div style={{ fontSize: 16, fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: ubNet >= 0 ? '#4ade80' : '#fca5a5' }}>{ubNet >= 0 ? '+' : '-'} {this.fmtPKR(Math.abs(ubNet))}</div>
+                <div className="round" style={{ fontSize: 16, fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: ubNet >= 0 ? '#4ade80' : '#fca5a5' }}>{ubNet >= 0 ? '+' : '-'} {this.fmtPKR(Math.abs(ubNet))}</div>
               </div>
             </div>
           </div>
