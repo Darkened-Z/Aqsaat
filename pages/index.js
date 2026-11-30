@@ -6427,7 +6427,7 @@ export default class App extends React.Component {
               h('div', { style: { textAlign: 'right', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8 } },
                 p.balance !== 0
                   ? h('div', {},
-                      h('div', { className: 'round', style: { fontSize: 17, fontWeight: 800, color: isReceivable ? '#c0392b' : '#0f6b4f' } }, this.fmtPKR(Math.abs(p.balance))),
+                      h('div', { className: 'round', style: { fontSize: 15, fontWeight: 800, color: isReceivable ? '#c0392b' : '#0f6b4f' } }, this.fmtPKR(Math.abs(p.balance))),
                       h('div', { style: { fontSize: 11, fontWeight: 600, color: '#9aa69f', marginTop: 2 } }, isReceivable ? 'you gave' : 'you got'),
                     )
                   : h('div', { style: { fontSize: 13, fontWeight: 600, color: '#0f6b4f' } }, '✓ Clear'),
@@ -6666,7 +6666,7 @@ export default class App extends React.Component {
                   ) : null,
                 ),
                 h('div', { style: { textAlign: 'right', flexShrink: 0 } },
-                  h('div', { className: 'round', style: { fontWeight: 800, fontSize: 14, color: isLent ? '#c0392b' : '#0f6b4f' } }, (isLent ? '-' : '+') + this.fmtPKR(u.amount)),
+                  h('div', { className: 'round', style: { fontWeight: 800, fontSize: 13, color: isLent ? '#c0392b' : '#0f6b4f' } }, (isLent ? '-' : '+') + this.fmtPKR(u.amount)),
                   u.returned ? h('div', { style: { fontSize: 10, color: '#0f6b4f', fontWeight: 600 } }, '✓ Settled')
                     : h('div', { className: 'round', style: { fontSize: 10, color: '#8b978f', marginTop: 1 } }, 'Bal: ' + this.fmtPKR(runBal)),
                 ),
