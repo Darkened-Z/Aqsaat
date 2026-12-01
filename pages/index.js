@@ -336,7 +336,12 @@ export default class App extends React.Component {
 
   startSession = (user) => {
     this.setState({ authUser: user }, () => this.initSupabaseSync());
-    this.apiFetch('/api/staff/me').then(r => r.ok ? r.json() : null).then(me => {
+    this.apiFetch('/api/staff/me').then(r => {
+      // The server no longer accepts this login (signed out elsewhere, password changed,
+      // disabled): back to the login screen instead of an app that can't save.
+      if (r.status === 401) { supabase.auth.signOut({ scope: 'local' }); return null; }
+      return r.ok ? r.json() : null;
+    }).then(me => {
       // Agents have no access to the shop data; their app is the field list.
       if (me && me.role === 'agent') { window.location.href = '/recovery'; return; }
       if (!me) return;
@@ -366,7 +371,7 @@ export default class App extends React.Component {
   signOut = async () => {
     const warn = this._pendingSync ? '\n\n⚠️ Some changes have not synced yet and will be lost.' : '';
     if (!confirm('Sign out of this device?' + warn + '\nاس ڈیوائس سے سائن آؤٹ کریں؟')) return;
-    await supabase.auth.signOut();
+    await supabase.auth.signOut({ scope: 'local' });
   };
 
   _clearSession = () => {
