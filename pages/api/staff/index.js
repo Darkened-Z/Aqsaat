@@ -22,7 +22,7 @@ export default async function handler(req, res) {
   if (!me) return;
 
   if (req.method === 'GET') {
-    const { data, error } = await supabaseAdmin.from('shop_staff').select('user_id, username, name, role, active, created_at, modules, pin_len')
+    const { data, error } = await supabaseAdmin.from('shop_staff').select('user_id, username, name, role, active, created_at, modules, pin_len, staff_id')
       .eq('shop_id', SHOP_ID).order('created_at');
     if (error) return res.status(500).json({ error: error.message });
     return res.json({ staff: (data || []).map(({ pin_len, ...s }) => ({ ...s, hasPin: !!pin_len, modules: effectiveModules(s.role, s.modules) })) });
@@ -44,7 +44,7 @@ export default async function handler(req, res) {
     if (error) return res.status(400).json({ error: /already/i.test(error.message) ? 'That username is taken' : error.message });
     const uid = created.user.id;
     const modules = b.role === 'agent' ? null : cleanModules(b.modules);
-    const { error: e2 } = await supabaseAdmin.from('shop_staff').insert({ user_id: uid, shop_id: SHOP_ID, username, name, role: b.role, active: true, modules, ...pinFields(b.pin) });
+    const { error: e2 } = await supabaseAdmin.from('shop_staff').insert({ user_id: uid, shop_id: SHOP_ID, username, name, role: b.role, active: true, modules, staff_id: b.staffId ? String(b.staffId) : null, ...pinFields(b.pin) });
     if (e2) { await supabaseAdmin.auth.admin.deleteUser(uid); return res.status(500).json({ error: e2.message }); }
     if (inApp(b.role)) await setMembership(uid, true);
     await audit(me, [{ action: 'staff-create', entity: 'login', entity_id: username, summary: `Created ${b.role} login "${username}" for ${name}` + (modules ? ` with ${modules.length} modules` : '') }]);
@@ -69,6 +69,11 @@ export default async function handler(req, res) {
     if (error) return res.status(500).json({ error: error.message });
     if (st.active && inApp(b.role) !== inApp(st.role)) await setMembership(st.user_id, inApp(b.role));
     await audit(me, [{ action: 'staff-access', entity: 'login', entity_id: st.username, summary: `Set "${st.username}" to ${b.role}` + (modules ? `: ${modules.join(', ') || 'no modules'}` : '') }]);
+    return res.json({ ok: true });
+  }
+  if (b.action === 'link') {
+    const { error } = await supabaseAdmin.from('shop_staff').update({ staff_id: b.staffId ? String(b.staffId) : null, ...(b.name ? { name: String(b.name).trim() } : {}) }).eq('user_id', st.user_id);
+    if (error) return res.status(500).json({ error: error.message });
     return res.json({ ok: true });
   }
   if (b.action === 'pin') {

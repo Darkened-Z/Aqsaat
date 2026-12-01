@@ -7,6 +7,7 @@ import dynamic from 'next/dynamic';
 const panelLoading = () => <div style={{ padding: 30, color: '#7a7663' }}>Loading…</div>;
 const DevicesPanel = dynamic(() => import('./devices'), { ssr: false, loading: panelLoading });
 import { MODULE_KEYS, moduleOfRoute } from '../lib/modules';
+import { LoginCard, NewLoginFields, newLogin, ROLE_LABEL } from '../lib/ui/StaffLogin';
 const AuditPanel = dynamic(() => import('./audit').then(m => m.Audit), { ssr: false, loading: panelLoading });
 const RecoveryPanel = dynamic(() => import('./recovery').then(m => m.Recovery), { ssr: false, loading: panelLoading });
 const AutomationPanel = dynamic(() => import('./automation').then(m => m.Automation), { ssr: false, loading: panelLoading });
@@ -201,6 +202,8 @@ export default class App extends React.Component {
     staff: [],
     staffModal: { open: false, editId: null, name: '', phone: '', role: '', salary: '', joinDate: '' },
     staffView: null,
+    staffLogins: null,
+    auditTab: null,
     attendanceDate: this.todayStr(),
     salaryModal: { open: false, staffId: '', month: '', amount: '', advance: '', accountId: '', note: '' },
   };
@@ -346,7 +349,7 @@ export default class App extends React.Component {
       if (me && me.role === 'agent') { window.location.href = '/recovery'; return; }
       if (!me) return;
       this.setState({ me, ...(me.role !== 'owner' ? { pinLocked: !!me.pinLen, enteredPin: '', pinLockError: false } : {}) }, () => {
-        if (this.canUse(moduleOfRoute(this.state.route))) return;
+        if (this.canRoute(this.state.route)) return;
         const first = this.firstModule();
         if (first) this.setState({ route: first });
       });
@@ -394,6 +397,15 @@ export default class App extends React.Component {
   _staffPinLen = () => (this._isStaff() && this.state.me.pinLen) || 0;
   _pinLength = () => this._staffPinLen() || (this.state.savedPin || '').length || 4;
   firstModule = () => MODULE_KEYS.find(this.canUse);
+  // Staff and the activity log share one page.
+  canRoute = (r) => (r === 'audit' || r === 'staff') ? (this.canUse('staff') || this.canUse('audit')) : this.canUse(moduleOfRoute(r));
+  _isOwner = () => !this.state.me || this.state.me.role === 'owner';
+  loadStaffLogins = () => {
+    if (!this._isOwner()) return;
+    this.apiJson('/api/staff').then(j => this.setState({ staffLogins: j.staff || [] })).catch(() => this.setState({ staffLogins: [] }));
+  };
+  _loginOf = (staffId) => (this.state.staffLogins || []).find(l => l.staff_id === staffId);
+  staffPost = (body) => this.apiJson('/api/staff', { method: 'POST', body });
 
   // Report what a save changed. The server takes the actor from the login token.
   _postAudit = (before, after) => {
@@ -1758,24 +1770,48 @@ export default class App extends React.Component {
       if (!s) return;
       this.requirePin(() => this.setState({ staffModal: { open: true, editId, name: s.name, phone: s.phone || '', role: s.role || '', salary: String(s.salary || ''), joinDate: s.joinDate || '' } }));
     } else {
-      this.setState({ staffModal: { open: true, editId: null, name: '', phone: '', role: '', salary: '', joinDate: this.todayStr() } });
+      this.setState({ staffModal: { open: true, editId: null, name: '', phone: '', role: '', salary: '', joinDate: this.todayStr(), giveLogin: false, login: newLogin(), busy: false } });
     }
   };
   closeStaffModal = () => this.setState({ staffModal: { ...this.state.staffModal, open: false } });
-  saveStaff = () => {
+  saveStaff = async () => {
     const m = this.state.staffModal;
-    if (!m.name.trim()) { alert('Enter staff name / نام درج کریں'); return; }
+    const name = m.name.trim();
+    if (!name) { alert('Enter staff name / نام درج کریں'); return; }
     if (m.editId) {
-      const staff = (this.state.staff || []).map(s => s.id === m.editId ? { ...s, name: m.name.trim(), phone: m.phone, role: m.role, salary: parseFloat(m.salary) || 0, joinDate: m.joinDate } : s);
+      const old = this.activeStaff().find(x => x.id === m.editId);
+      const staff = (this.state.staff || []).map(s => s.id === m.editId ? { ...s, name, phone: m.phone, role: m.role, salary: parseFloat(m.salary) || 0, joinDate: m.joinDate } : s);
       this.setState({ staff, staffModal: { ...m, open: false } });
-    } else {
-      const s = { id: 'stf_' + Date.now().toString(36), name: m.name.trim(), phone: m.phone, role: m.role, salary: parseFloat(m.salary) || 0, joinDate: m.joinDate, attendance: {}, salaryPayments: [] };
-      this.setState({ staff: [s, ...(this.state.staff || [])], staffModal: { ...m, open: false } });
+      const lg = this._loginOf(m.editId);
+      if (lg && old && old.name !== name) this.staffPost({ action: 'link', userId: lg.user_id, staffId: m.editId, name }).then(this.loadStaffLogins).catch(() => {});
+      return;
     }
+    const id = 'stf_' + Date.now().toString(36);
+    let role = m.role;
+    if (m.giveLogin) {
+      const L = m.login;
+      if (L.pin && !/^\d{4,6}$/.test(L.pin)) { alert('PIN: 4 to 6 digits'); return; }
+      this.setState({ staffModal: { ...m, busy: true } });
+      try { await this.staffPost({ action: 'create', name, staffId: id, ...L }); }
+      catch (e) { alert(e.message); this.setState({ staffModal: { ...this.state.staffModal, busy: false } }); return; }
+      if (!role.trim()) role = ROLE_LABEL[L.role] || '';
+      this.loadStaffLogins();
+    }
+    const s = { id, name, phone: m.phone, role, salary: parseFloat(m.salary) || 0, joinDate: m.joinDate, attendance: {}, salaryPayments: [] };
+    this.setState({ staff: [s, ...(this.state.staff || [])], staffModal: { ...this.state.staffModal, open: false, busy: false } });
+  };
+  // A login made before staff and logins were one place: give it a staff profile.
+  adoptLogin = (lg) => {
+    const s = { id: 'stf_' + Date.now().toString(36), name: lg.name || lg.username, phone: '', role: ROLE_LABEL[lg.role] || '', salary: 0, joinDate: this.todayStr(), attendance: {}, salaryPayments: [] };
+    this.setState({ staff: [s, ...(this.state.staff || [])], staffView: s.id });
+    this.staffPost({ action: 'link', userId: lg.user_id, staffId: s.id }).then(this.loadStaffLogins).catch(e => alert(e.message));
   };
   deleteStaff = (id) => {
-    if (!confirm('Delete this staff member?\nکیا آپ یہ ملازم ڈیلیٹ کرنا چاہتے ہیں؟')) return;
-    this.setState({ staff: (this.state.staff || []).map(s => s.id === id ? { ...s, _deleted: true } : s), staffModal: { ...this.state.staffModal, open: false } });
+    const lg = this._loginOf(id);
+    const live = lg && lg.active;
+    if (!confirm('Delete this staff member?' + (live ? '\nTheir login @' + lg.username + ' will be disabled too.' : '') + '\nکیا آپ یہ ملازم ڈیلیٹ کرنا چاہتے ہیں؟')) return;
+    this.setState({ staff: (this.state.staff || []).map(s => s.id === id ? { ...s, _deleted: true } : s), staffModal: { ...this.state.staffModal, open: false }, staffView: null });
+    if (live) this.staffPost({ action: 'disable', userId: lg.user_id }).then(this.loadStaffLogins).catch(e => alert(e.message));
   };
   markAttendance = (staffId, date, status) => {
     const staff = (this.state.staff || []).map(s => {
@@ -1880,7 +1916,7 @@ export default class App extends React.Component {
   };
 
   go = (route, params = {}) => {
-    if (!this.canUse(moduleOfRoute(route))) return;
+    if (!this.canRoute(route)) return;
     const guarded = ['settings', 'newplan'];
     if (guarded.includes(route) && (this.state.savedPin || (route === 'settings' && this._isSalesman()))) {
       this.requirePin(() => { this.setState({ route, routeParams: params }); if (typeof window !== 'undefined') window.scrollTo(0, 0); });
@@ -6862,8 +6898,12 @@ export default class App extends React.Component {
 
   renderStaff() {
     const h = this.h;
+    const owner = this._isOwner();
+    if (owner && this.state.staffLogins === null && !this._loginsReq) { this._loginsReq = true; this.loadStaffLogins(); }
     if (this.state.staffView) return this.renderStaffDetail(this.state.staffView);
     const allStaff = this.activeStaff();
+    const logins = owner ? this.state.staffLogins : null;
+    const orphans = (logins || []).filter(l => !allStaff.some(s => s.id === l.staff_id));
     const totalSalary = allStaff.reduce((s, st) => s + (st.salary || 0), 0);
     const today = this.state.attendanceDate || this.todayStr();
     const present = allStaff.filter(s => (s.attendance || {})[today] === 'present').length;
@@ -6912,6 +6952,12 @@ export default class App extends React.Component {
                   h('div', { style: { fontSize: 11, color: '#7a7663', marginTop: 2 } },
                     (s.role || 'Staff') + ' · ' + this.fmtPKR(s.salary || 0) + '/mo',
                   ),
+                  logins ? (() => {
+                    const lg = this._loginOf(s.id);
+                    const on = lg && lg.active;
+                    return h('div', { style: { display: 'inline-block', marginTop: 5, fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: on ? '#eaf5ee' : '#f4f1e6', color: on ? '#0f6b4b' : '#7a7663' } },
+                      lg ? '🔑 @' + lg.username + ' · ' + (ROLE_LABEL[lg.role] || lg.role) + (lg.active ? '' : ' · disabled') : 'No login');
+                  })() : null,
                 ),
                 h('div', { style: { display: 'flex', gap: 4, alignItems: 'center' } },
                   ['present', 'half', 'absent'].map(status => {
@@ -6925,7 +6971,31 @@ export default class App extends React.Component {
             ]);
           }),
         ),
+      orphans.length ? h('div', { style: { marginTop: 18 } },
+        this.sectionHeader('Logins without a staff profile', 'بغیر پروفائل لاگ ان'),
+        orphans.map(lg => this.card([
+          h('div', { key: lg.user_id, style: { display: 'flex', alignItems: 'center', gap: 10 } },
+            h('div', { style: { flex: 1, opacity: lg.active ? 1 : 0.6 } },
+              h('div', { style: { fontWeight: 700, fontSize: 14 } }, lg.name || lg.username),
+              h('div', { style: { fontSize: 11, color: '#7a7663', marginTop: 2 } }, '🔑 @' + lg.username + ' · ' + (ROLE_LABEL[lg.role] || lg.role) + (lg.active ? '' : ' · disabled')),
+            ),
+            h('button', { onClick: () => this.adoptLogin(lg), style: { padding: '8px 12px', borderRadius: 10, background: '#eaf5ee', color: '#0f6b4b', fontWeight: 700, fontSize: 12 } }, '+ Add to staff'),
+          ),
+        ])),
+      ) : null,
       this.renderStaffModal(),
+    );
+  }
+
+  renderStaffAudit() {
+    const h = this.h;
+    const tabs = [this.canUse('staff') && ['staff', '👷 Staff'], this.canUse('audit') && ['log', '🛡️ Activity log']].filter(Boolean);
+    const tab = tabs.some(t => t[0] === this.state.auditTab) ? this.state.auditTab : tabs[0][0];
+    return h('div', {},
+      tabs.length > 1 ? h('div', { style: { display: 'flex', gap: 8, marginBottom: 14 } },
+        tabs.map(([k, l]) => h('button', { key: k, onClick: () => this.setState({ auditTab: k, staffView: null }), style: { padding: '8px 16px', borderRadius: 999, fontWeight: 700, fontSize: 13, background: tab === k ? '#0f6b4b' : '#fff', color: tab === k ? '#fff' : '#1a2b1f', border: '1px solid ' + (tab === k ? '#0f6b4b' : '#ece8dc') } }, l)),
+      ) : null,
+      tab === 'staff' ? this.renderStaff() : h(AuditPanel, { api: this.apiJson }),
     );
   }
 
@@ -6935,7 +7005,7 @@ export default class App extends React.Component {
     if (!m.open) return null;
     const inpStyle = { width: '100%', border: '1px solid #ece8dc', borderRadius: 10, padding: '10px 12px', fontSize: 14, background: '#fdfcf8', outline: 'none' };
     return h('div', { onClick: () => this.closeStaffModal(), style: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100, padding: 16 } },
-      h('div', { onClick: e => e.stopPropagation(), style: { background: '#ffffff', borderRadius: 20, padding: 24, width: '100%', maxWidth: 440, animation: 'slideIn .2s ease' } },
+      h('div', { onClick: e => e.stopPropagation(), style: { background: '#ffffff', borderRadius: 20, padding: 24, width: '100%', maxWidth: m.giveLogin ? 640 : 440, maxHeight: '92vh', overflowY: 'auto', animation: 'slideIn .2s ease' } },
         h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 } },
           h('div', { style: { fontSize: 18, fontWeight: 800 } }, m.editId ? '✎ Edit Staff' : '+ Add Staff'),
           h('button', { onClick: () => this.closeStaffModal(), style: { width: 34, height: 34, borderRadius: 9, background: '#f4f1e6', fontSize: 16 } }, '✕'),
@@ -6965,11 +7035,21 @@ export default class App extends React.Component {
               h('input', { type: 'date', value: m.joinDate, onChange: e => this.setState({ staffModal: { ...m, joinDate: e.target.value } }), style: inpStyle }),
             ),
           ),
+          !m.editId && this._isOwner() ? h('div', { style: { borderTop: '1px solid #ece8dc', paddingTop: 12 } },
+            h('label', { style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 700, cursor: 'pointer' } },
+              h('input', { type: 'checkbox', checked: !!m.giveLogin, onChange: e => this.setState({ staffModal: { ...m, giveLogin: e.target.checked } }), style: { width: 18, height: 18 } }),
+              '🔑 Give them a login to the app',
+            ),
+            m.giveLogin ? h('div', { style: { marginTop: 12 } },
+              h(NewLoginFields, { value: m.login, onChange: v => this.setState(st => ({ staffModal: { ...st.staffModal, login: v } })) }),
+            ) : h('div', { style: { fontSize: 12, color: '#7a7663', marginTop: 4 } }, 'You can also add it later from their page.'),
+          ) : null,
+          m.editId ? h('div', { style: { fontSize: 12, color: '#7a7663' } }, '🔑 Login, PIN and access are on their page.') : null,
         ),
         h('div', { style: { display: 'flex', gap: 10, marginTop: 20 } },
           m.editId ? h('button', { onClick: () => this.deleteStaff(m.editId), style: { padding: '12px 16px', borderRadius: 10, background: '#fdecea', color: '#a4362b', fontWeight: 600, fontSize: 13 } }, '🗑') : null,
           h('button', { onClick: () => this.closeStaffModal(), style: { flex: 1, padding: 12, borderRadius: 10, background: '#f4f1e6', fontWeight: 600 } }, 'Cancel'),
-          h('button', { onClick: () => this.saveStaff(), style: { flex: 2, padding: 12, borderRadius: 10, background: '#0f6b4b', color: 'white', fontWeight: 700 } }, m.editId ? '✓ Save' : '+ Add Staff'),
+          h('button', { disabled: !!m.busy, onClick: () => this.saveStaff(), style: { flex: 2, padding: 12, borderRadius: 10, background: '#0f6b4b', color: 'white', fontWeight: 700, opacity: m.busy ? 0.6 : 1 } }, m.busy ? 'Saving…' : m.editId ? '✓ Save' : '+ Add Staff'),
         ),
       ),
     );
@@ -7022,6 +7102,7 @@ export default class App extends React.Component {
           h('div', { className: 'mono', style: { fontSize: 16, fontWeight: 800, color: '#b91c1c', marginTop: 2 } }, this.fmtPKR(totalPaid)),
         ]),
       ),
+      this._isOwner() && this.state.staffLogins ? h(LoginCard, { key: s.id, api: this.apiJson, login: this._loginOf(s.id) || null, staffId: s.id, name: s.name, onChanged: this.loadStaffLogins }) : null,
       h('button', { onClick: () => this.openSalaryModal(s.id), style: { width: '100%', padding: '12px', borderRadius: 10, background: '#3b82f6', color: 'white', fontWeight: 700, fontSize: 13, marginBottom: 16 } }, '💰 Pay Salary / تنخواہ دیں'),
       this.sectionHeader('Salary History', 'تنخواہ کی تاریخ'),
       payments.length === 0
@@ -8177,15 +8258,14 @@ export default class App extends React.Component {
       pnl:        ['Profit & Loss', 'نفع نقصان', 'Monthly P&L report'],
       accounts:   ['Accounts',  'اکاؤنٹس',  'Payment accounts & balances'],
       udharbook:  ['Udhar Book', 'اُدھار بک', 'Lent & borrowed tracking'],
-      staff:      ['Staff',      'ملازمین',   'Payroll & attendance'],
       settings:   ['Settings',  'ترتیبات',   'Business preferences'],
       devices:    ['Device Lock', 'ڈیوائس لاک', 'Enrolled phones on installment'],
-      audit:      ['Staff & Audit', 'عملہ اور ریکارڈ', 'Logins and activity log'],
+      audit:      ['Staff & Audit', 'عملہ اور ریکارڈ', 'Staff, salaries, logins & activity'],
       recovery:   ['Recovery', 'ریکوری', 'Field collection'],
       automation: ['WA Automation', 'واٹس ایپ آٹومیشن', 'Automatic WhatsApp messages'],
       stock:      ['IMEI Stock', 'IMEI اسٹاک', 'Phones in stock by IMEI'],
     };
-    const t = titles[route] || titles.dashboard;
+    const t = titles[route === 'staff' ? 'audit' : route] || titles.dashboard;
     const overdueCount = plans.reduce((a, pl) => a + this.planStats(pl).overdue.length, 0);
 
     const navBase = { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 8, fontSize: 13.5, fontWeight: 500, color: '#3a4a3f', width: '100%', borderLeft: '3px solid transparent' };
@@ -8205,15 +8285,14 @@ export default class App extends React.Component {
       { key: 'pnl',       label: 'P&L',        icon: '📈', go: () => this.go('pnl') },
       { key: 'accounts',  label: 'Accounts',   icon: '💰', go: () => this.go('accounts') },
       { key: 'udharbook', label: 'Udhar Book', icon: '🤝', go: () => this.go('udharbook') },
-      { group: 'Shop', key: 'staff',     label: 'Staff',       icon: '👷', go: () => this.go('staff') },
-      { key: 'devices',   label: 'Device Lock', icon: '🔒', go: () => this.go('devices') },
-      { key: 'audit', label: 'Staff & Audit', icon: '🛡️', go: () => this.go('audit') },
+      { group: 'Shop', key: 'devices',   label: 'Device Lock', icon: '🔒', go: () => this.go('devices') },
+      { key: 'audit', label: 'Staff & Audit', icon: '👷', go: () => this.go('audit') },
       { key: 'recovery', label: 'Recovery', icon: '🛵', go: () => this.go('recovery') },
       { key: 'automation', label: 'WA Automation', icon: '🤖', go: () => this.go('automation') },
       { key: 'stock', label: 'IMEI Stock', icon: '📲', go: () => this.go('stock') },
       { key: 'settings',  label: 'Settings',   icon: '⚙️', go: () => this.go('settings') },
-    ].reduce((acc, x) => { acc.sec = x.group || acc.sec; if (this.canUse(x.key)) acc.list.push({ ...x, sec: acc.sec }); return acc; }, { sec: '', list: [] }).list
-      .map((x, i, a) => ({ ...x, group: i === 0 || a[i - 1].sec !== x.sec ? x.sec : undefined, active: route === x.key || (x.key === 'customers' && isOnCustomer) }));
+    ].reduce((acc, x) => { acc.sec = x.group || acc.sec; if (this.canRoute(x.key)) acc.list.push({ ...x, sec: acc.sec }); return acc; }, { sec: '', list: [] }).list
+      .map((x, i, a) => ({ ...x, group: i === 0 || a[i - 1].sec !== x.sec ? x.sec : undefined, active: route === x.key || (x.key === 'customers' && isOnCustomer) || (x.key === 'audit' && route === 'staff') }));
 
     const mobileNavBase = { flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, padding: '8px 4px', borderRadius: 10, color: '#7a7663' };
     const mobileNavActive = { ...mobileNavBase, color: '#0f6b4b', background: '#eaf5ee' };
@@ -8457,7 +8536,7 @@ export default class App extends React.Component {
           {/* Screen area — extra top padding on mobile for fixed header */}
           <div style={{ padding: '22px 28px', flex: 1, width: '100%', maxWidth: 1320 }} className="screen-container">
             <div className="mobile-only" style={{ height: 56 }} />
-            {!this.canUse(moduleOfRoute(route)) ? null : <>
+            {!this.canRoute(route) ? null : <>
             {route === 'dashboard'  && this.renderDashboard()}
             {route === 'customers'  && this.renderCustomers()}
             {route === 'customer'   && this.renderCustomerDetail()}
@@ -8473,10 +8552,9 @@ export default class App extends React.Component {
             {route === 'pnl'        && this.renderPnL()}
             {route === 'accounts'   && this.renderAccounts()}
 
-            {route === 'staff'      && this.renderStaff()}
             {route === 'settings'   && this.renderSettings()}
             {route === 'devices'    && <DevicesPanel embedded />}
-            {route === 'audit'      && <AuditPanel api={this.apiJson} owner={!this.state.me || this.state.me.role === 'owner'} />}
+            {(route === 'audit' || route === 'staff') && this.renderStaffAudit()}
             {route === 'recovery'   && <RecoveryPanel api={this.apiJson} />}
             {route === 'automation' && <AutomationPanel api={this.apiJson} />}
             {route === 'stock'      && <StockPanel api={this.apiJson} />}
@@ -8522,14 +8600,13 @@ export default class App extends React.Component {
                   { icon: '📈', label: 'P&L',       go: 'pnl' },
                   { icon: '💰', label: 'Accounts',  go: 'accounts' },
                   { icon: '🤝', label: 'Udhar Book', go: 'udharbook' },
-                  { icon: '👷', label: 'Staff',      go: 'staff' },
                   { icon: '🔒', label: 'Device Lock', go: 'devices' },
-                  { icon: '🛡️', label: 'Staff & Audit', go: 'audit' },
+                  { icon: '👷', label: 'Staff & Audit', go: 'audit' },
                   { icon: '🛵', label: 'Recovery', go: 'recovery' },
                   { icon: '🤖', label: 'WA Automation', go: 'automation' },
                   { icon: '📲', label: 'IMEI Stock', go: 'stock' },
                   { icon: '⚙️', label: 'Settings',  go: 'settings' },
-                ].filter(item => this.canUse(item.go)).map(item => (
+                ].filter(item => this.canRoute(item.go)).map(item => (
                   <button key={item.go} onClick={() => { if (item.ext) { window.location.href = item.ext; return; } this.go(item.go); this.setState({ menuOpen: false }); }} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 14px', borderRadius: 12, background: this.state.route === item.go ? '#eaf5ee' : '#f7f5ef', color: this.state.route === item.go ? '#0f6b4b' : undefined, border: '1px solid #ece8dc', fontWeight: 600, fontSize: 14, position: 'relative', textAlign: 'left' }}>
                     <span style={{ fontSize: 18 }}>{item.icon}</span>
                     {item.label}
