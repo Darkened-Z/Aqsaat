@@ -259,7 +259,8 @@ export default class App extends React.Component {
     this._onVisibility = () => {
       // Realtime keeps an open tab current; only refetch after a real absence.
       if (document.visibilityState === 'hidden') { this._hiddenAt = Date.now(); return; }
-      if (this.state.savedPin && !this._pinSkip && !this._isStaff() && this._hiddenAt && Date.now() - this._hiddenAt > 5 * 60000) { this._pinUnlocked = false; this.setState({ pinLocked: true, enteredPin: '', pinLockError: false }); }
+      const ownerLock = this.state.savedPin && !this._pinSkip && !this._isStaff();
+      if ((ownerLock || this._staffPinLen()) && this._hiddenAt && Date.now() - this._hiddenAt > 5 * 60000) { this._pinUnlocked = false; this.setState({ pinLocked: true, enteredPin: '', pinLockError: false }); }
       if (Date.now() - (this._hiddenAt || 0) > 60000) this._refetchCloud();
     };
     document.addEventListener('visibilitychange', this._onVisibility);
@@ -339,7 +340,7 @@ export default class App extends React.Component {
       // Agents have no access to the shop data; their app is the field list.
       if (me && me.role === 'agent') { window.location.href = '/recovery'; return; }
       if (!me) return;
-      this.setState({ me, ...(me.role !== 'owner' ? { pinLocked: false } : {}) }, () => {
+      this.setState({ me, ...(me.role !== 'owner' ? { pinLocked: !!me.pinLen, enteredPin: '', pinLockError: false } : {}) }, () => {
         if (this.canUse(moduleOfRoute(this.state.route))) return;
         const first = this.firstModule();
         if (first) this.setState({ route: first });
@@ -384,6 +385,9 @@ export default class App extends React.Component {
   // The PIN guards the owner's login. Staff logins skip the lock screen; a salesman still
   // needs the owner to type it for owner-only actions, a partner goes by their ticks.
   _isStaff = () => !!(this.state.me && this.state.me.role !== 'owner');
+  // A staff login with its own PIN is locked like the owner's, but checked on the server.
+  _staffPinLen = () => (this._isStaff() && this.state.me.pinLen) || 0;
+  _pinLength = () => this._staffPinLen() || (this.state.savedPin || '').length || 4;
   firstModule = () => MODULE_KEYS.find(this.canUse);
 
   // Report what a save changed. The server takes the actor from the login token.
@@ -2361,7 +2365,17 @@ export default class App extends React.Component {
     this.setState({ savedPin: pin, settings: { ...this.state.settings, pin, pinAt: new Date().toISOString() } });
   };
 
-  submitPin = () => {
+  submitPin = async () => {
+    if (this._staffPinLen()) {
+      const pin = this.state.enteredPin;
+      try {
+        const r = await this.apiFetch('/api/staff/pin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin }) });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok) { this._pinUnlocked = true; this.setState({ pinLocked: false, enteredPin: '', pinLockError: false }); }
+        else this.setState({ enteredPin: '', pinLockError: r.status === 429 || j.left === 0 ? j.error : j.left ? `Wrong PIN · ${j.left} tries left` : true });
+      } catch (e) { this.setState({ enteredPin: '', pinLockError: 'No internet — try again' }); }
+      return;
+    }
     if (this.state.enteredPin === this.state.savedPin) {
       this._pinUnlocked = true;
       this.setState({ pinLocked: false, enteredPin: '', pinLockError: false });
@@ -2375,7 +2389,7 @@ export default class App extends React.Component {
     } else if (this.state.enteredPin.length < 6) {
       this.setState(s => {
         const next = s.enteredPin + k;
-        if (next.length === s.savedPin.length) setTimeout(() => this.submitPin(), 150);
+        if (next.length === this._pinLength()) setTimeout(() => this.submitPin(), 150);
         return { enteredPin: next, pinLockError: false };
       });
     }
@@ -8098,7 +8112,7 @@ export default class App extends React.Component {
   renderPinLock() {
     const h = this.h;
     const pin = this.state.enteredPin;
-    const len = (this.state.savedPin || '').length || 4;
+    const len = this._pinLength();
     const dots = [];
     for (let i = 0; i < len; i++) dots.push(h('div', { key: i, style: { width: 18, height: 18, borderRadius: '50%', background: i < pin.length ? '#0f6b4b' : 'transparent', border: i < pin.length ? '2px solid #0f6b4b' : '2px solid #c5c0b0', transition: 'all .15s ease', transform: i === pin.length - 1 && pin.length > 0 ? 'scale(1.2)' : 'scale(1)' } }));
     const keys = [['1','2','3'],['4','5','6'],['7','8','9'],['','0','del']];
@@ -8109,12 +8123,16 @@ export default class App extends React.Component {
         h('div', { style: { fontSize: 22, fontWeight: 800, marginBottom: 2, color: '#1a2b1f' } }, 'Aqsat'),
         h('div', { style: { fontSize: 13, color: '#7a7663', marginBottom: 28 } }, 'Enter PIN to unlock / PIN درج کریں'),
         h('div', { style: { display: 'flex', justifyContent: 'center', gap: 16, marginBottom: 10 } }, ...dots),
-        this.state.pinLockError ? h('div', { style: { color: '#d93b3b', fontSize: 13, fontWeight: 600, marginTop: 8, marginBottom: 4, animation: 'shake .3s ease' } }, 'Wrong PIN / غلط PIN') : h('div', { style: { height: 25 } }),
+        this.state.pinLockError ? h('div', { style: { color: '#d93b3b', fontSize: 13, fontWeight: 600, marginTop: 8, marginBottom: 4, animation: 'shake .3s ease' } }, typeof this.state.pinLockError === 'string' ? this.state.pinLockError : 'Wrong PIN / غلط PIN') : h('div', { style: { height: 25 } }),
         h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center', marginTop: 16 } },
           ...keys.map((row, ri) => h('div', { key: ri, style: { display: 'flex', gap: 12 } },
             ...row.map(k => k === '' ? h('div', { key: 'blank', style: { width: 76, height: 64 } }) : h('button', { key: k, type: 'button', onClick: () => this.pinLockKey(k), style: { ...btnBase, ...(k === 'del' ? { fontSize: 20, color: '#7a7663' } : {}) } }, k === 'del' ? '⌫' : k))
           ))
         ),
+        this._isStaff() ? h('div', { style: { marginTop: 22, fontSize: 13, color: '#7a7663' } },
+          (this.state.me.name || '') + ' · ',
+          h('button', { type: 'button', onClick: this.signOut, style: { background: 'none', border: 'none', color: '#0f6b4b', fontWeight: 700, cursor: 'pointer', fontSize: 13 } }, 'Sign out'),
+          h('div', { style: { fontSize: 12, marginTop: 4 } }, 'Forgot your PIN? Ask the owner to reset it.')) : null,
       ),
     );
   }

@@ -1,6 +1,10 @@
 import { supabaseAdmin, SHOP_ID } from '../../../lib/serverAuth';
 import { requireRole, audit, LOGIN_DOMAIN, PASS_SUFFIX } from '../../../lib/staff';
 import { MODULE_KEYS, ROLES as ROLE_INFO, effectiveModules } from '../../../lib/modules';
+import { validPin, hashPin } from '../../../lib/staffPin';
+
+const USERNAME = /^[a-z0-9._!-]{3,30}$/;
+const pinFields = (pin) => pin ? { pin_hash: hashPin(pin), pin_len: String(pin).length, pin_fails: 0, pin_block_until: null } : { pin_hash: null, pin_len: null, pin_fails: 0, pin_block_until: null };
 
 const ROLES = Object.keys(ROLE_INFO);
 // Partners and salesmen use the main app, so they need shop membership; agents don't.
@@ -18,10 +22,10 @@ export default async function handler(req, res) {
   if (!me) return;
 
   if (req.method === 'GET') {
-    const { data, error } = await supabaseAdmin.from('shop_staff').select('user_id, username, name, role, active, created_at, modules')
+    const { data, error } = await supabaseAdmin.from('shop_staff').select('user_id, username, name, role, active, created_at, modules, pin_len')
       .eq('shop_id', SHOP_ID).order('created_at');
     if (error) return res.status(500).json({ error: error.message });
-    return res.json({ staff: (data || []).map(s => ({ ...s, modules: effectiveModules(s.role, s.modules) })) });
+    return res.json({ staff: (data || []).map(({ pin_len, ...s }) => ({ ...s, hasPin: !!pin_len, modules: effectiveModules(s.role, s.modules) })) });
   }
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
@@ -29,7 +33,8 @@ export default async function handler(req, res) {
   if (b.action === 'create') {
     const username = String(b.username || '').trim().toLowerCase();
     const name = String(b.name || '').trim();
-    if (!/^[a-z0-9._-]{3,30}$/.test(username)) return res.status(400).json({ error: 'Username: 3–30 letters/numbers, no spaces' });
+    if (!USERNAME.test(username)) return res.status(400).json({ error: 'Username: 3–30 letters/numbers, no spaces' });
+    if (b.pin && !validPin(b.pin)) return res.status(400).json({ error: 'PIN: 4 to 6 digits' });
     if (!name) return res.status(400).json({ error: 'Name required' });
     if (!ROLES.includes(b.role)) return res.status(400).json({ error: 'Pick a role' });
     if (String(b.password || '').length < 4) return res.status(400).json({ error: 'Password: at least 4 characters' });
@@ -39,7 +44,7 @@ export default async function handler(req, res) {
     if (error) return res.status(400).json({ error: /already/i.test(error.message) ? 'That username is taken' : error.message });
     const uid = created.user.id;
     const modules = b.role === 'agent' ? null : cleanModules(b.modules);
-    const { error: e2 } = await supabaseAdmin.from('shop_staff').insert({ user_id: uid, shop_id: SHOP_ID, username, name, role: b.role, active: true, modules });
+    const { error: e2 } = await supabaseAdmin.from('shop_staff').insert({ user_id: uid, shop_id: SHOP_ID, username, name, role: b.role, active: true, modules, ...pinFields(b.pin) });
     if (e2) { await supabaseAdmin.auth.admin.deleteUser(uid); return res.status(500).json({ error: e2.message }); }
     if (inApp(b.role)) await setMembership(uid, true);
     await audit(me, [{ action: 'staff-create', entity: 'login', entity_id: username, summary: `Created ${b.role} login "${username}" for ${name}` + (modules ? ` with ${modules.length} modules` : '') }]);
@@ -64,6 +69,24 @@ export default async function handler(req, res) {
     if (error) return res.status(500).json({ error: error.message });
     if (st.active && inApp(b.role) !== inApp(st.role)) await setMembership(st.user_id, inApp(b.role));
     await audit(me, [{ action: 'staff-access', entity: 'login', entity_id: st.username, summary: `Set "${st.username}" to ${b.role}` + (modules ? `: ${modules.join(', ') || 'no modules'}` : '') }]);
+    return res.json({ ok: true });
+  }
+  if (b.action === 'pin') {
+    if (b.pin && !validPin(b.pin)) return res.status(400).json({ error: 'PIN: 4 to 6 digits' });
+    const { error } = await supabaseAdmin.from('shop_staff').update(pinFields(b.pin)).eq('user_id', st.user_id);
+    if (error) return res.status(500).json({ error: error.message });
+    await audit(me, [{ action: 'staff-pin', entity: 'login', entity_id: st.username, summary: b.pin ? `Set PIN for "${st.username}"` : `Removed PIN for "${st.username}"` }]);
+    return res.json({ ok: true });
+  }
+  if (b.action === 'username') {
+    const username = String(b.username || '').trim().toLowerCase();
+    if (!USERNAME.test(username)) return res.status(400).json({ error: 'Username: 3–30 letters/numbers, no spaces' });
+    if (username === st.username) return res.json({ ok: true });
+    const { error } = await supabaseAdmin.auth.admin.updateUserById(st.user_id, { email: username + LOGIN_DOMAIN, email_confirm: true });
+    if (error) return res.status(400).json({ error: /already|registered|exists/i.test(error.message) ? 'That username is taken' : error.message });
+    const { error: e2 } = await supabaseAdmin.from('shop_staff').update({ username }).eq('user_id', st.user_id);
+    if (e2) return res.status(500).json({ error: e2.message });
+    await audit(me, [{ action: 'staff-username', entity: 'login', entity_id: username, summary: `Renamed login "${st.username}" to "${username}"` }]);
     return res.json({ ok: true });
   }
   if (b.action === 'password') {
