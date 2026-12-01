@@ -329,7 +329,10 @@ export default class App extends React.Component {
     if (error && localStorage.getItem('aqsat_data')) { this.startSession({ offline: true }); return; }
     // Prefill a login saved on this device.
     let saved = null; try { saved = JSON.parse(localStorage.getItem('aqsat_login') || 'null'); } catch (e) {}
-    this.setState({ authUser: null, loginUser: (saved && saved.u) || '', loginPassword: (saved && saved.p) || '', loginRemember: !!saved });
+    // A link the owner sent (?u=username) fills in the username.
+    const linkUser = new URLSearchParams(window.location.search).get('u');
+    if (linkUser && (!saved || saved.u.toLowerCase() !== linkUser.toLowerCase())) saved = { u: linkUser, p: '', link: true };
+    this.setState({ authUser: null, loginUser: (saved && saved.u) || '', loginPassword: (saved && saved.p) || '', loginRemember: !!saved && !saved.link });
   };
 
   // Supabase needs an email + a 6+ char password. We present a username and let
@@ -7130,7 +7133,7 @@ export default class App extends React.Component {
           h('div', { className: 'mono', style: { fontSize: 16, fontWeight: 800, color: '#b91c1c', marginTop: 2 } }, this.fmtPKR(totalPaid)),
         ]),
       ),
-      this._isOwner() && this.state.staffLogins ? h(LoginCard, { key: s.id, api: this.apiJson, login: this._loginOf(s.id) || null, staffId: s.id, name: s.name, onChanged: this.loadStaffLogins }) : null,
+      this._isOwner() && this.state.staffLogins ? h(LoginCard, { key: s.id, api: this.apiJson, login: this._loginOf(s.id) || null, staffId: s.id, name: s.name, phone: this._waPhone(s.phone), onChanged: this.loadStaffLogins }) : null,
       h('button', { onClick: () => this.openSalaryModal(s.id), style: { width: '100%', padding: '12px', borderRadius: 10, background: '#3b82f6', color: 'white', fontWeight: 700, fontSize: 13, marginBottom: 16 } }, '💰 Pay Salary / تنخواہ دیں'),
       this.sectionHeader('Salary History', 'تنخواہ کی تاریخ'),
       payments.length === 0
