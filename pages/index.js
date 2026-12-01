@@ -127,6 +127,7 @@ export default class App extends React.Component {
     editPlanModal: { open: false, planId: null, pinInput: '', pinConfirmed: false, draftSchedule: [], draftImei: '', draftChassisNo: '', draftEngineNo: '', draftSerialNo: '', draftNotes: '' },
     editCustomerModal: { open: false },
     pinModal: { open: false, callback: null, error: '' },
+    staffConfirm: null,
     pinModalInput: '',
     addCustomerOpen: false,
     newCustomer: {
@@ -303,6 +304,23 @@ export default class App extends React.Component {
     if (!this._loadedCloud) return;
     if (this._fromCloud) { this._fromCloud = false; return; }
     if (customers !== prev.customers || products !== prev.products || plans !== prev.plans || settings !== prev.settings || ledger !== prev.ledger || udpiEntries !== prev.udpiEntries || invoices !== prev.invoices || staff !== prev.staff) {
+      if (this._reverting) return;
+      // A staff login with its own PIN confirms every change before it is saved;
+      // cancelling puts everything back the way it was.
+      if (this._staffPinLen()) {
+        if (!this._heldFrom) this._heldFrom = { customers: prev.customers, products: prev.products, plans: prev.plans, settings: prev.settings, ledger: prev.ledger, udpiEntries: prev.udpiEntries, invoices: prev.invoices, staff: prev.staff };
+        if (!this._holdAsk) {
+          this._holdAsk = true;
+          this.confirmStaffPin().then(ok => {
+            const snap = this._heldFrom;
+            this._holdAsk = false; this._heldFrom = null;
+            if (ok) { clearTimeout(this._syncTimer); this._syncTimer = setTimeout(this.pushToSupabase, 300); return; }
+            this._reverting = true;
+            this.setState(snap, () => { this._reverting = false; });
+          });
+        }
+        return;
+      }
       clearTimeout(this._syncTimer);
       this._syncTimer = setTimeout(this.pushToSupabase, 1200);
     }
@@ -399,6 +417,42 @@ export default class App extends React.Component {
   // A staff login with its own PIN is locked like the owner's, but checked on the server.
   _staffPinLen = () => (this._isStaff() && this.state.me.pinLen) || 0;
   _pinLength = () => this._staffPinLen() || (this.state.savedPin || '').length || 4;
+  confirmStaffPin = () => {
+    if (!this._staffPinLen()) return Promise.resolve(true);
+    if (this._confirmWait) return this._confirmWait;
+    this._confirmWait = new Promise(resolve => this.setState({ staffConfirm: { input: '', error: '', busy: false, resolve } }));
+    this._confirmWait.then(() => { this._confirmWait = null; });
+    return this._confirmWait;
+  };
+  _endStaffConfirm = (ok) => { const sc = this.state.staffConfirm; this.setState({ staffConfirm: null }); if (sc) sc.resolve(ok); };
+  _checkStaffConfirm = async () => {
+    const sc = this.state.staffConfirm;
+    this.setState({ staffConfirm: { ...sc, busy: true } });
+    try {
+      const r = await this.apiFetch('/api/staff/pin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: sc.input }) });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok) { this._endStaffConfirm(true); return; }
+      this.setState({ staffConfirm: { ...this.state.staffConfirm, input: '', busy: false, error: r.status === 429 || j.left === 0 ? j.error : j.left ? `Wrong PIN · ${j.left} tries left` : 'Wrong PIN / غلط PIN' } });
+    } catch (e) { this.setState({ staffConfirm: { ...this.state.staffConfirm, input: '', busy: false, error: 'No internet — try again' } }); }
+  };
+  staffConfirmKey = (k) => {
+    this.setState(s => {
+      const sc = s.staffConfirm;
+      if (!sc || sc.busy) return null;
+      if (k === 'del') return { staffConfirm: { ...sc, input: sc.input.slice(0, -1) } };
+      return { staffConfirm: { ...sc, input: (sc.input + k).slice(0, 6), error: '' } };
+    }, () => {
+      const sc = this.state.staffConfirm;
+      if (k === 'del' || !sc || sc.busy || this._checkingPin || sc.input.length !== this._staffPinLen()) return;
+      this._checkingPin = true;
+      setTimeout(() => { this._checkingPin = false; this._checkStaffConfirm(); }, 150);
+    });
+  };
+  // The add-on panels' API, with the same PIN check on anything that changes data.
+  staffApi = async (path, opts = {}) => {
+    if (opts.method && opts.method !== 'GET' && !(await this.confirmStaffPin())) throw new Error('Cancelled — PIN not entered');
+    return this.apiJson(path, opts);
+  };
   firstModule = () => MODULE_KEYS.find(this.canUse);
   // Staff and the activity log share one page.
   canRoute = (r) => (r === 'audit' || r === 'staff') ? (this.canUse('staff') || this.canUse('audit')) : this.canUse(moduleOfRoute(r));
@@ -8226,6 +8280,28 @@ export default class App extends React.Component {
     );
   }
 
+  renderStaffConfirm() {
+    const h = this.h;
+    const sc = this.state.staffConfirm;
+    const len = this._staffPinLen();
+    const keys = [['1','2','3'],['4','5','6'],['7','8','9'],['','0','del']];
+    const btnBase = { width: 72, height: 60, borderRadius: 14, border: '1px solid #ece8dc', background: '#fdfcf8', fontSize: 24, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#1a2b1f', touchAction: 'manipulation', userSelect: 'none', WebkitTapHighlightColor: 'transparent' };
+    return h('div', { style: { position: 'fixed', inset: 0, background: 'rgba(26,43,31,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 200, padding: 20, backdropFilter: 'blur(6px)' } },
+      h('div', { style: { background: '#ffffff', borderRadius: 24, padding: '28px 24px 20px', width: '100%', maxWidth: 340, textAlign: 'center' } },
+        h('div', { style: { fontSize: 34, marginBottom: 6 } }, '🔐'),
+        h('div', { style: { fontSize: 17, fontWeight: 800, color: '#1a2b1f' } }, 'Confirm with your PIN'),
+        h('div', { className: 'ur', style: { fontSize: 13, color: '#7a7663', marginTop: 2, marginBottom: 18 } }, 'یہ تبدیلی محفوظ کرنے کے لیے اپنا PIN درج کریں'),
+        h('div', { style: { display: 'flex', justifyContent: 'center', gap: 14, marginBottom: 6 } },
+          ...Array.from({ length: len }, (_, i) => h('div', { key: i, style: { width: 18, height: 18, borderRadius: '50%', background: i < sc.input.length ? '#0f6b4b' : 'transparent', border: '2px solid ' + (i < sc.input.length ? '#0f6b4b' : '#c5c0b0') } }))),
+        h('div', { style: { minHeight: 22, color: '#d93b3b', fontSize: 13, fontWeight: 600, marginTop: 6 } }, sc.busy ? h('span', { style: { color: '#7a7663' } }, 'Checking…') : sc.error),
+        h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center', marginTop: 8 } },
+          ...keys.map((row, ri) => h('div', { key: ri, style: { display: 'flex', gap: 12 } },
+            ...row.map(k => k === '' ? h('div', { key: 'blank', style: { width: 72, height: 60 } }) : h('button', { key: k, type: 'button', onClick: () => this.staffConfirmKey(k), style: { ...btnBase, ...(k === 'del' ? { fontSize: 18, color: '#7a7663' } : {}) } }, k === 'del' ? '⌫' : k))))),
+        h('button', { type: 'button', onClick: () => this._endStaffConfirm(false), style: { marginTop: 16, padding: '10px 16px', borderRadius: 10, background: '#f4f1e6', color: '#a4362b', fontWeight: 700, fontSize: 13, width: '100%' } }, 'Cancel — undo this change'),
+      ),
+    );
+  }
+
   renderPinLock() {
     const h = this.h;
     const pin = this.state.enteredPin;
@@ -8473,6 +8549,7 @@ export default class App extends React.Component {
           {this.renderUdpiModal()}
           {this.renderInvoiceModal()}
           {this.state.pinModal.open && this.renderPinModal()}
+          {this.state.staffConfirm && this.renderStaffConfirm()}
         </div>
       );
     }
@@ -8584,11 +8661,11 @@ export default class App extends React.Component {
             {route === 'accounts'   && this.renderAccounts()}
 
             {route === 'settings'   && this.renderSettings()}
-            {route === 'devices'    && <DevicesPanel embedded />}
+            {route === 'devices'    && <DevicesPanel embedded confirm={this.confirmStaffPin} />}
             {(route === 'audit' || route === 'staff') && this.renderStaffAudit()}
-            {route === 'recovery'   && <RecoveryPanel api={this.apiJson} />}
-            {route === 'automation' && <AutomationPanel api={this.apiJson} />}
-            {route === 'stock'      && <StockPanel api={this.apiJson} />}
+            {route === 'recovery'   && <RecoveryPanel api={this.staffApi} />}
+            {route === 'automation' && <AutomationPanel api={this.staffApi} />}
+            {route === 'stock'      && <StockPanel api={this.staffApi} />}
             </>}
           </div>
         </main>
@@ -8613,6 +8690,7 @@ export default class App extends React.Component {
         {this.state.deletePlanModal.open  && this.renderDeleteModal()}
         {this.state.editPlanModal.open    && this.renderEditModal()}
         {this.state.pinModal.open         && this.renderPinModal()}
+        {this.state.staffConfirm && this.renderStaffConfirm()}
         {this.state.udharStatementModal && this.renderUdharStatementModal()}
 
         {/* Mobile hamburger menu drawer */}
