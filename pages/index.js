@@ -259,7 +259,7 @@ export default class App extends React.Component {
     this._onVisibility = () => {
       // Realtime keeps an open tab current; only refetch after a real absence.
       if (document.visibilityState === 'hidden') { this._hiddenAt = Date.now(); return; }
-      if (this.state.savedPin && !this._pinSkip && this._hiddenAt && Date.now() - this._hiddenAt > 5 * 60000) { this._pinUnlocked = false; this.setState({ pinLocked: true, enteredPin: '', pinLockError: false }); }
+      if (this.state.savedPin && !this._pinSkip && !this._isStaff() && this._hiddenAt && Date.now() - this._hiddenAt > 5 * 60000) { this._pinUnlocked = false; this.setState({ pinLocked: true, enteredPin: '', pinLockError: false }); }
       if (Date.now() - (this._hiddenAt || 0) > 60000) this._refetchCloud();
     };
     document.addEventListener('visibilitychange', this._onVisibility);
@@ -339,9 +339,9 @@ export default class App extends React.Component {
       // Agents have no access to the shop data; their app is the field list.
       if (me && me.role === 'agent') { window.location.href = '/recovery'; return; }
       if (!me) return;
-      this.setState({ me }, () => {
+      this.setState({ me, ...(me.role !== 'owner' ? { pinLocked: false } : {}) }, () => {
         if (this.canUse(moduleOfRoute(this.state.route))) return;
-        const first = MODULE_KEYS.find(this.canUse);
+        const first = this.firstModule();
         if (first) this.setState({ route: first });
       });
     }).catch(() => {});
@@ -381,6 +381,10 @@ export default class App extends React.Component {
   _isSalesman = () => !!(this.state.me && this.state.me.role === 'salesman');
   // Staff logins see only the modules the owner ticked; the owner (or no role info yet) sees all.
   canUse = (key) => { const me = this.state.me; return !me || !me.modules || me.modules.includes(key); };
+  // The PIN guards the owner's login. Staff logins skip the lock screen; a salesman still
+  // needs the owner to type it for owner-only actions, a partner goes by their ticks.
+  _isStaff = () => !!(this.state.me && this.state.me.role !== 'owner');
+  firstModule = () => MODULE_KEYS.find(this.canUse);
 
   // Report what a save changed. The server takes the actor from the login token.
   _postAudit = (before, after) => {
@@ -428,7 +432,7 @@ export default class App extends React.Component {
     const cloudPin = settings.pin || '';
     if (cloudPin) { localStorage.setItem('aqsat_pin', cloudPin); }
     const payload = { customers: merged.customers, products: merged.products, plans: merged.plans, settings, ledger: merged.ledger || [], udpiEntries: merged.udpiEntries || [], invoices: merged.invoices || [], staff: merged.staff || [], syncStatus: 'synced' };
-    if (cloudPin) { payload.savedPin = cloudPin; if (!this._pinUnlocked) payload.pinLocked = true; }
+    if (cloudPin) { payload.savedPin = cloudPin; if (!this._pinUnlocked && !this._isStaff()) payload.pinLocked = true; }
     this._saveLocal(merged);
     this._syncSnapshot = this._snapshotOf(merged);
     this.setState(payload, () => { this.processRecurring(); this._pushIfAhead(merged, d); });
@@ -1836,7 +1840,7 @@ export default class App extends React.Component {
   requirePin = (action) => {
     // Salesman logins never get past an owner gate on their own.
     if (!this.state.savedPin && this._isSalesman()) { alert('Owner only — ask the owner to do this.\nیہ صرف مالک کر سکتا ہے۔'); return; }
-    if (!this.state.savedPin || (this._pinSkip && !this._isSalesman())) { action(); return; }
+    if (!this.state.savedPin || (this._pinSkip && !this._isSalesman()) || (this._isStaff() && !this._isSalesman())) { action(); return; }
     this.setState({ pinModal: { open: true, callback: action, error: '' }, pinModalInput: '' });
   };
   submitPinModal = () => {
@@ -1866,19 +1870,8 @@ export default class App extends React.Component {
     }
   };
 
-  renderNoAccess() {
-    const h = this.h;
-    return this.card([
-      h('div', { key: 'n', style: { textAlign: 'center', padding: '28px 10px' } },
-        h('div', { style: { fontSize: 34 } }, '🔒'),
-        h('div', { style: { fontWeight: 800, fontSize: 16, marginTop: 8 } }, 'No access to this section'),
-        h('div', { className: 'ur', style: { fontSize: 13, color: '#7a7663', marginTop: 4 } }, 'اس حصے تک آپ کی رسائی نہیں'),
-        h('div', { style: { fontSize: 13, color: '#7a7663', marginTop: 6 } }, 'Ask the owner to tick it for your login in Staff & Audit → Logins & access.'),
-      ),
-    ]);
-  }
-
   go = (route, params = {}) => {
+    if (!this.canUse(moduleOfRoute(route))) return;
     const guarded = ['settings', 'newplan'];
     if (guarded.includes(route) && (this.state.savedPin || (route === 'settings' && this._isSalesman()))) {
       this.requirePin(() => { this.setState({ route, routeParams: params }); if (typeof window !== 'undefined') window.scrollTo(0, 0); });
@@ -3010,8 +3003,8 @@ export default class App extends React.Component {
           h('div', { style: { fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em', marginTop: 2 } }, new Date().toLocaleDateString('en-PK', { weekday: 'long', day: 'numeric', month: 'long' })),
         ),
         h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
-          h('button', { className: 'btn', onClick: () => this.openAddCustomer(), style: { padding: '9px 14px', borderRadius: 10, background: '#ffffff', border: '1px solid #ece8dc', fontWeight: 600, fontSize: 13 } }, '👤 Add customer'),
-          h('button', { className: 'btn', onClick: () => this.go('plans'), style: { padding: '9px 14px', borderRadius: 10, background: '#ffffff', border: '1px solid #ece8dc', fontWeight: 600, fontSize: 13 } }, '💵 Collect payment'),
+          this.canUse('customers') && h('button', { className: 'btn', onClick: () => this.openAddCustomer(), style: { padding: '9px 14px', borderRadius: 10, background: '#ffffff', border: '1px solid #ece8dc', fontWeight: 600, fontSize: 13 } }, '👤 Add customer'),
+          this.canUse('plans') && h('button', { className: 'btn', onClick: () => this.go('plans'), style: { padding: '9px 14px', borderRadius: 10, background: '#ffffff', border: '1px solid #ece8dc', fontWeight: 600, fontSize: 13 } }, '💵 Collect payment'),
         ),
       ),
       h('div', { className: 'kpi-grid', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(190px,1fr))', gap: 12, marginBottom: 16 } },
@@ -3083,9 +3076,10 @@ export default class App extends React.Component {
         const getAvatarColor = (name) => avatarColors[Math.abs((name || '').split('').reduce((a, c) => a + c.charCodeAt(0), 0)) % avatarColors.length];
         const initials = (name) => (name || '').split(' ').map(w => w[0]).slice(0, 2).join('').toUpperCase();
 
+        if (!this.canUse('udharbook')) return null;
         return h('div', { style: { marginBottom: 12 } },
           this.card([
-            this.sectionHeader('Recent Dues', 'اُدھار واجبات', h('button', { onClick: () => this.go('udharbook'), style: { color: '#0f6b4b', fontWeight: 600, fontSize: 12 } }, 'Full Book →')),
+            this.sectionHeader('Recent Dues', 'اُدھار واجبات', this.canUse('udharbook') && h('button', { onClick: () => this.go('udharbook'), style: { color: '#0f6b4b', fontWeight: 600, fontSize: 12 } }, 'Full Book →')),
             h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(260px,1fr))', gap: '2px 12px' } },
               ...sorted.map((p, i) => {
                 const act = p.latestAction;
@@ -3138,7 +3132,7 @@ export default class App extends React.Component {
       })(),
       h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', gap: 12 } },
         this.card([
-          this.sectionHeader('Due Today', 'آج کی اقساط', h('button', { onClick: () => this.go('plans'), style: { color: '#0f6b4b', fontWeight: 600, fontSize: 12 } }, 'View all →')),
+          this.sectionHeader('Due Today', 'آج کی اقساط', this.canUse('plans') && h('button', { onClick: () => this.go('plans'), style: { color: '#0f6b4b', fontWeight: 600, fontSize: 12 } }, 'View all →')),
           dueTodayList.length === 0
             ? h('div', { style: { padding: '14px 0', color: '#7a7663', fontSize: 13 } }, '🎉 No collections due today.')
             : dueTodayList.slice(0, 6).map((row, i) =>
@@ -3164,7 +3158,7 @@ export default class App extends React.Component {
               )),
         ]),
         this.card([
-          this.sectionHeader('Overdue', 'بقایا اقساط', h('button', { onClick: () => this.go('reminders'), style: { color: '#a4362b', fontWeight: 600, fontSize: 12 } }, 'Remind →')),
+          this.sectionHeader('Overdue', 'بقایا اقساط', this.canUse('reminders') && h('button', { onClick: () => this.go('reminders'), style: { color: '#a4362b', fontWeight: 600, fontSize: 12 } }, 'Remind →')),
           overdueList.length === 0
             ? h('div', { style: { padding: '14px 0', color: '#7a7663', fontSize: 13 } }, '✨ All caught up.')
             : overdueList.slice(0, 6).map((row, i) =>
@@ -3190,7 +3184,7 @@ export default class App extends React.Component {
               )),
         ]),
       ),
-      h('div', { style: { marginTop: 12 } }, this.renderLockCompare()),
+      this.canUse('devices') && h('div', { style: { marginTop: 12 } }, this.renderLockCompare()),
       h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', gap: 12, marginTop: 12 } },
         this.card([
           this.sectionHeader('Upcoming this week', 'اس ہفتے', null),
@@ -3240,7 +3234,7 @@ export default class App extends React.Component {
         const mInc = mEntries.filter(x => x.type === 'income').reduce((s, x) => s + x.amount, 0);
         const mExp = mEntries.filter(x => x.type === 'expense').reduce((s, x) => s + x.amount, 0);
         const mNet = mInc - mExp;
-        if (le.length === 0) return null;
+        if (le.length === 0 || !this.canUse('ledger')) return null;
         return h('div', { className: 'tap', style: { display: 'flex', alignItems: 'center', gap: 12, marginTop: 12, padding: '12px 16px', background: '#ffffff', border: '1px solid #ece8dc', borderRadius: 12, flexWrap: 'wrap', cursor: 'pointer' }, onClick: () => this.go('ledger') },
           h('div', { style: { fontSize: 14, fontWeight: 700 } }, '📒 This Month Ledger'),
           h('div', { style: { display: 'flex', gap: 14, marginLeft: 'auto' } },
@@ -4249,7 +4243,7 @@ export default class App extends React.Component {
           ),
         ]),
         this.card([
-          this.sectionHeader('Riskiest customers', 'خطرناک گاہک', h('button', { onClick: () => this.go('reminders'), style: { color: '#a4362b', fontWeight: 600, fontSize: 12 } }, 'Remind →')),
+          this.sectionHeader('Riskiest customers', 'خطرناک گاہک', this.canUse('reminders') && h('button', { onClick: () => this.go('reminders'), style: { color: '#a4362b', fontWeight: 600, fontSize: 12 } }, 'Remind →')),
           risky.length === 0 ? empty('✨ Nobody is behind.') :
           h('div', { style: { overflowX: 'auto' } },
             h('table', { style: { width: '100%', borderCollapse: 'collapse' } },
@@ -4310,7 +4304,7 @@ export default class App extends React.Component {
         sellerRows.some(r => r.name === 'Not set') ? h('div', { style: { fontSize: 11, color: '#7a7663', marginTop: 10 } }, 'Older plans have no salesman. Set it from the plan’s Edit button; new plans ask for it.') : null,
       ]),
       h('div', { style: { height: 12 } }),
-      this.renderLockCompare(),
+      this.canUse('devices') && this.renderLockCompare(),
     );
   }
 
@@ -5138,8 +5132,8 @@ export default class App extends React.Component {
         ]),
       ),
       h('div', { style: { display: 'flex', gap: 8, marginBottom: 14 } },
-        h('button', { onClick: () => this.go('newplan'), style: { flex: 1, padding: '10px 16px', borderRadius: 10, background: '#0f6b4b', color: 'white', fontWeight: 700, fontSize: 13 } }, '＋ New Plan'),
-        h('button', { onClick: () => this.go('plans'), style: { flex: 1, padding: '10px 16px', borderRadius: 10, background: '#f4f1e6', color: '#3a4a3f', fontWeight: 700, fontSize: 13, border: '1px solid #ece8dc' } }, '📋 All Plans'),
+        this.canUse('plans') && h('button', { onClick: () => this.go('newplan'), style: { flex: 1, padding: '10px 16px', borderRadius: 10, background: '#0f6b4b', color: 'white', fontWeight: 700, fontSize: 13 } }, '＋ New Plan'),
+        this.canUse('plans') && h('button', { onClick: () => this.go('plans'), style: { flex: 1, padding: '10px 16px', borderRadius: 10, background: '#f4f1e6', color: '#3a4a3f', fontWeight: 700, fontSize: 13, border: '1px solid #ece8dc' } }, '📋 All Plans'),
       ),
       activePlansList.length > 0 ? this.card([
         this.sectionHeader('Active Plans', 'فعال پلانز'),
@@ -5202,7 +5196,7 @@ export default class App extends React.Component {
       ),
       h('div', { style: { display: 'flex', gap: 8, marginBottom: 14 } },
         h('button', { onClick: () => this.openUdpiModal(), style: { flex: 1, padding: '10px 16px', borderRadius: 10, background: '#0f6b4b', color: 'white', fontWeight: 700, fontSize: 13 } }, '＋ New Entry'),
-        h('button', { onClick: () => this.go('udharbook'), style: { flex: 1, padding: '10px 16px', borderRadius: 10, background: '#f4f1e6', color: '#3a4a3f', fontWeight: 700, fontSize: 13, border: '1px solid #ece8dc' } }, '📒 Full Udhar Book'),
+        this.canUse('udharbook') && h('button', { onClick: () => this.go('udharbook'), style: { flex: 1, padding: '10px 16px', borderRadius: 10, background: '#f4f1e6', color: '#3a4a3f', fontWeight: 700, fontSize: 13, border: '1px solid #ece8dc' } }, '📒 Full Udhar Book'),
       ),
       (lentOut.length > 0 || borrowed.length > 0) ? this.card([
         this.sectionHeader('Outstanding / بقایا', '', h('span', { style: { fontSize: 12, color: '#7a7663' } }, (lentOut.length + borrowed.length) + ' entries')),
@@ -7448,7 +7442,7 @@ export default class App extends React.Component {
         ...this._renderTxList(allTx.slice(0, 20), accs, true),
       ]),
       h('div', { style: { textAlign: 'center', padding: '16px 0' } },
-        h('button', { type: 'button', onClick: () => this.go('settings'), style: { padding: '10px 20px', borderRadius: 10, background: '#f4f1e6', fontWeight: 600, fontSize: 13, color: '#3a4a3f' } }, '⚙ Manage Accounts in Settings'),
+        this.canUse('settings') && h('button', { type: 'button', onClick: () => this.go('settings'), style: { padding: '10px 20px', borderRadius: 10, background: '#f4f1e6', fontWeight: 600, fontSize: 13, color: '#3a4a3f' } }, '⚙ Manage Accounts in Settings'),
       ),
       this.renderLedgerModal(),
     );
@@ -8298,7 +8292,7 @@ export default class App extends React.Component {
                 { key: 'reports',  icon: '📊', label: 'Reports' },
                 { key: 'more',     icon: '⋯',  label: 'More' },
               ].map(item => (
-                <button key={item.key} onClick={() => item.key === 'more' ? this.go('dashboard') : this.setState({ udharTab: item.key, udharPerson: null, invoiceView: null })} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2, border: 'none', cursor: 'pointer', background: 'transparent', color: udharTab === item.key ? '#0f6b4f' : '#9aa69f', transition: 'all .15s' }}>
+                <button key={item.key} onClick={() => item.key === 'more' ? this.go(this.firstModule() || 'dashboard') : this.setState({ udharTab: item.key, udharPerson: null, invoiceView: null })} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2, border: 'none', cursor: 'pointer', background: 'transparent', color: udharTab === item.key ? '#0f6b4f' : '#9aa69f', transition: 'all .15s' }}>
                   <span style={{ fontSize: 14, lineHeight: 1 }}>{item.icon}</span>
                   <span style={{ fontSize: 9.5, fontWeight: 700, letterSpacing: '.1px' }}>{item.label}</span>
                 </button>
@@ -8403,7 +8397,7 @@ export default class App extends React.Component {
               this.setState(upd);
             }} style={{ border: 'none', outline: 'none', background: 'transparent', fontSize: 13, flex: 1, minWidth: 0 }} />
           </div>
-          <button onClick={() => this.go('newplan')} style={{ width: 32, height: 32, borderRadius: 9, background: '#0f6b4b', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, fontWeight: 700, flexShrink: 0 }}>＋</button>
+          {this.canUse('plans') && <button onClick={() => this.go('newplan')} style={{ width: 32, height: 32, borderRadius: 9, background: '#0f6b4b', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, fontWeight: 700, flexShrink: 0 }}>＋</button>}
         </div>
 
         {/* Main */}
@@ -8430,17 +8424,17 @@ export default class App extends React.Component {
                 <span style={{ fontSize: 11, color: '#a09a86', background: '#f4f1e6', padding: '2px 6px', borderRadius: 5 }}>⌘K</span>
               </div>
             </div>
-            <button className="btn" onClick={() => this.go('newplan')} style={{ background: '#0f6b4b', color: 'white', padding: '10px 16px', borderRadius: 10, fontWeight: 700, fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>＋ New Plan</button>
-            <button className="btn" title="Reminders" onClick={() => this.go('reminders')} style={{ width: 40, height: 40, borderRadius: 10, background: '#f4f1e6', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
+            {this.canUse('plans') && <button className="btn" onClick={() => this.go('newplan')} style={{ background: '#0f6b4b', color: 'white', padding: '10px 16px', borderRadius: 10, fontWeight: 700, fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>＋ New Plan</button>}
+            {this.canUse('reminders') && <button className="btn" title="Reminders" onClick={() => this.go('reminders')} style={{ width: 40, height: 40, borderRadius: 10, background: '#f4f1e6', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
               🔔
               {overdueCount > 0 && <span style={{ position: 'absolute', top: 6, right: 8, width: 8, height: 8, background: '#d93b3b', borderRadius: '50%' }} />}
-            </button>
+            </button>}
           </div>
 
           {/* Screen area — extra top padding on mobile for fixed header */}
           <div style={{ padding: '22px 28px', flex: 1, width: '100%', maxWidth: 1320 }} className="screen-container">
             <div className="mobile-only" style={{ height: 56 }} />
-            {!this.canUse(moduleOfRoute(route)) ? this.renderNoAccess() : <>
+            {!this.canUse(moduleOfRoute(route)) ? null : <>
             {route === 'dashboard'  && this.renderDashboard()}
             {route === 'customers'  && this.renderCustomers()}
             {route === 'customer'   && this.renderCustomerDetail()}
