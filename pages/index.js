@@ -7,7 +7,7 @@ import dynamic from 'next/dynamic';
 const panelLoading = () => <div style={{ padding: 30, color: '#7a7663' }}>Loading…</div>;
 const DevicesPanel = dynamic(() => import('./devices'), { ssr: false, loading: panelLoading });
 import { MODULE_KEYS, moduleOfRoute } from '../lib/modules';
-import { LoginCard, NewLoginFields, newLogin, ROLE_LABEL } from '../lib/ui/StaffLogin';
+import { LoginCard, NewLoginFields, EditLoginFields, newLogin, ROLE_LABEL } from '../lib/ui/StaffLogin';
 const AuditPanel = dynamic(() => import('./audit').then(m => m.Audit), { ssr: false, loading: panelLoading });
 const RecoveryPanel = dynamic(() => import('./recovery').then(m => m.Recovery), { ssr: false, loading: panelLoading });
 const AutomationPanel = dynamic(() => import('./automation').then(m => m.Automation), { ssr: false, loading: panelLoading });
@@ -1768,7 +1768,9 @@ export default class App extends React.Component {
     if (editId) {
       const s = this.activeStaff().find(x => x.id === editId);
       if (!s) return;
-      this.requirePin(() => this.setState({ staffModal: { open: true, editId, name: s.name, phone: s.phone || '', role: s.role || '', salary: String(s.salary || ''), joinDate: s.joinDate || '' } }));
+      const lg = this._isOwner() ? this._loginOf(editId) : null;
+      const edit = lg ? { username: lg.username, password: '', pin: '', removePin: false, hasPin: lg.hasPin, role: lg.role, modules: lg.modules || [] } : null;
+      this.requirePin(() => this.setState({ staffModal: { open: true, editId, name: s.name, phone: s.phone || '', role: s.role || '', salary: String(s.salary || ''), joinDate: s.joinDate || '', giveLogin: false, login: newLogin(), edit, busy: false } }));
     } else {
       this.setState({ staffModal: { open: true, editId: null, name: '', phone: '', role: '', salary: '', joinDate: this.todayStr(), giveLogin: false, login: newLogin(), busy: false } });
     }
@@ -1780,10 +1782,32 @@ export default class App extends React.Component {
     if (!name) { alert('Enter staff name / نام درج کریں'); return; }
     if (m.editId) {
       const old = this.activeStaff().find(x => x.id === m.editId);
-      const staff = (this.state.staff || []).map(s => s.id === m.editId ? { ...s, name, phone: m.phone, role: m.role, salary: parseFloat(m.salary) || 0, joinDate: m.joinDate } : s);
-      this.setState({ staff, staffModal: { ...m, open: false } });
-      const lg = this._loginOf(m.editId);
-      if (lg && old && old.name !== name) this.staffPost({ action: 'link', userId: lg.user_id, staffId: m.editId, name }).then(this.loadStaffLogins).catch(() => {});
+      const lg = this._isOwner() ? this._loginOf(m.editId) : null;
+      const E = lg && m.edit;
+      const L = !lg && m.giveLogin ? m.login : null;
+      const newPin = (E || L || {}).pin;
+      if (newPin && !/^\d{4,6}$/.test(newPin)) { alert('PIN: 4 to 6 digits'); return; }
+      let role = m.role;
+      if (E || L) {
+        this.setState({ staffModal: { ...m, busy: true } });
+        try {
+          if (E) {
+            const p = (b) => this.staffPost({ userId: lg.user_id, ...b });
+            if (E.username.trim().toLowerCase() !== lg.username) await p({ action: 'username', username: E.username });
+            if (E.password) await p({ action: 'password', password: E.password });
+            if (E.pin) await p({ action: 'pin', pin: E.pin });
+            else if (E.removePin) await p({ action: 'pin', pin: '' });
+            if (E.role !== lg.role || E.modules.join() !== (lg.modules || []).join()) await p({ action: 'access', role: E.role, modules: E.modules });
+          } else {
+            await this.staffPost({ action: 'create', name, staffId: m.editId, ...L });
+            if (!role.trim()) role = ROLE_LABEL[L.role] || '';
+          }
+        } catch (e) { alert(e.message); this.setState({ staffModal: { ...this.state.staffModal, busy: false } }); this.loadStaffLogins(); return; }
+      }
+      if (lg && old && old.name !== name) await this.staffPost({ action: 'link', userId: lg.user_id, staffId: m.editId, name }).catch(() => {});
+      const staff = (this.state.staff || []).map(s => s.id === m.editId ? { ...s, name, phone: m.phone, role, salary: parseFloat(m.salary) || 0, joinDate: m.joinDate } : s);
+      this.setState({ staff, staffModal: { ...this.state.staffModal, open: false, busy: false } });
+      if (lg || L) this.loadStaffLogins();
       return;
     }
     const id = 'stf_' + Date.now().toString(36);
@@ -7005,7 +7029,7 @@ export default class App extends React.Component {
     if (!m.open) return null;
     const inpStyle = { width: '100%', border: '1px solid #ece8dc', borderRadius: 10, padding: '10px 12px', fontSize: 14, background: '#fdfcf8', outline: 'none' };
     return h('div', { onClick: () => this.closeStaffModal(), style: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100, padding: 16 } },
-      h('div', { onClick: e => e.stopPropagation(), style: { background: '#ffffff', borderRadius: 20, padding: 24, width: '100%', maxWidth: m.giveLogin ? 640 : 440, maxHeight: '92vh', overflowY: 'auto', animation: 'slideIn .2s ease' } },
+      h('div', { onClick: e => e.stopPropagation(), style: { background: '#ffffff', borderRadius: 20, padding: 24, width: '100%', maxWidth: m.giveLogin || m.edit ? 640 : 440, maxHeight: '92vh', overflowY: 'auto', animation: 'slideIn .2s ease' } },
         h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 } },
           h('div', { style: { fontSize: 18, fontWeight: 800 } }, m.editId ? '✎ Edit Staff' : '+ Add Staff'),
           h('button', { onClick: () => this.closeStaffModal(), style: { width: 34, height: 34, borderRadius: 9, background: '#f4f1e6', fontSize: 16 } }, '✕'),
@@ -7035,7 +7059,12 @@ export default class App extends React.Component {
               h('input', { type: 'date', value: m.joinDate, onChange: e => this.setState({ staffModal: { ...m, joinDate: e.target.value } }), style: inpStyle }),
             ),
           ),
-          !m.editId && this._isOwner() ? h('div', { style: { borderTop: '1px solid #ece8dc', paddingTop: 12 } },
+          this._isOwner() && m.edit ? h('div', { style: { borderTop: '1px solid #ece8dc', paddingTop: 12 } },
+            h('div', { style: { fontSize: 14, fontWeight: 700, marginBottom: 10 } }, '🔑 Login & access'),
+            h(EditLoginFields, { value: m.edit, hasPin: m.edit.hasPin, onChange: v => this.setState(st => ({ staffModal: { ...st.staffModal, edit: v } })) }),
+            h('div', { style: { fontSize: 12, color: '#7a7663' } }, 'A new username or password works from their next sign-in; access from their next reload.'),
+          ) : null,
+          this._isOwner() && !m.edit ? h('div', { style: { borderTop: '1px solid #ece8dc', paddingTop: 12 } },
             h('label', { style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 700, cursor: 'pointer' } },
               h('input', { type: 'checkbox', checked: !!m.giveLogin, onChange: e => this.setState({ staffModal: { ...m, giveLogin: e.target.checked } }), style: { width: 18, height: 18 } }),
               '🔑 Give them a login to the app',
@@ -7044,7 +7073,6 @@ export default class App extends React.Component {
               h(NewLoginFields, { value: m.login, onChange: v => this.setState(st => ({ staffModal: { ...st.staffModal, login: v } })) }),
             ) : h('div', { style: { fontSize: 12, color: '#7a7663', marginTop: 4 } }, 'You can also add it later from their page.'),
           ) : null,
-          m.editId ? h('div', { style: { fontSize: 12, color: '#7a7663' } }, '🔑 Login, PIN and access are on their page.') : null,
         ),
         h('div', { style: { display: 'flex', gap: 10, marginTop: 20 } },
           m.editId ? h('button', { onClick: () => this.deleteStaff(m.editId), style: { padding: '12px 16px', borderRadius: 10, background: '#fdecea', color: '#a4362b', fontWeight: 600, fontSize: 13 } }, '🗑') : null,
