@@ -1,5 +1,4 @@
-import { requireMember } from '../../lib/serverAuth';
-import { requireRole } from '../../lib/staff';
+import { requireRole, requireModule } from '../../lib/staff';
 import { updateShopData } from '../../lib/shopData';
 import { supabaseAdmin, SHOP_ID } from '../../lib/serverAuth';
 import { config, DEFAULTS } from '../../lib/waAutomation';
@@ -9,7 +8,7 @@ const BOOLS = ['enabled', 'reminders', 'receipts', 'monthly', 'ownerSummary'];
 // Owner-only. Reads/saves the WhatsApp automation settings (settings.waAuto). The
 // shop-PC bot picks them up on its next 5-minute run.
 export default async function handler(req, res) {
-  if (!(await requireMember(req, res))) return;
+  if (!(await requireModule(req, res, 'automation'))) return;
   if (req.method === 'GET') {
     const { data } = await supabaseAdmin.from('shops').select('data').eq('id', SHOP_ID).single();
     return res.json({ config: config(((data && data.data) || {}).settings) });

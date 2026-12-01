@@ -6,6 +6,7 @@ import dynamic from 'next/dynamic';
 
 const panelLoading = () => <div style={{ padding: 30, color: '#7a7663' }}>Loading…</div>;
 const DevicesPanel = dynamic(() => import('./devices'), { ssr: false, loading: panelLoading });
+import { MODULE_KEYS, moduleOfRoute } from '../lib/modules';
 const AuditPanel = dynamic(() => import('./audit').then(m => m.Audit), { ssr: false, loading: panelLoading });
 const RecoveryPanel = dynamic(() => import('./recovery').then(m => m.Recovery), { ssr: false, loading: panelLoading });
 const AutomationPanel = dynamic(() => import('./automation').then(m => m.Automation), { ssr: false, loading: panelLoading });
@@ -337,7 +338,12 @@ export default class App extends React.Component {
     this.apiFetch('/api/staff/me').then(r => r.ok ? r.json() : null).then(me => {
       // Agents have no access to the shop data; their app is the field list.
       if (me && me.role === 'agent') { window.location.href = '/recovery'; return; }
-      if (me) this.setState({ me });
+      if (!me) return;
+      this.setState({ me }, () => {
+        if (this.canUse(moduleOfRoute(this.state.route))) return;
+        const first = MODULE_KEYS.find(this.canUse);
+        if (first) this.setState({ route: first });
+      });
     }).catch(() => {});
     this.apiFetch('/api/whatsapp-status').then(r => r.json()).then(d => this.setState({ waStatus: d.status || 'disconnected' })).catch(() => {});
   };
@@ -373,6 +379,8 @@ export default class App extends React.Component {
   };
 
   _isSalesman = () => !!(this.state.me && this.state.me.role === 'salesman');
+  // Staff logins see only the modules the owner ticked; the owner (or no role info yet) sees all.
+  canUse = (key) => { const me = this.state.me; return !me || !me.modules || me.modules.includes(key); };
 
   // Report what a save changed. The server takes the actor from the login token.
   _postAudit = (before, after) => {
@@ -1857,6 +1865,18 @@ export default class App extends React.Component {
       });
     }
   };
+
+  renderNoAccess() {
+    const h = this.h;
+    return this.card([
+      h('div', { key: 'n', style: { textAlign: 'center', padding: '28px 10px' } },
+        h('div', { style: { fontSize: 34 } }, '🔒'),
+        h('div', { style: { fontWeight: 800, fontSize: 16, marginTop: 8 } }, 'No access to this section'),
+        h('div', { className: 'ur', style: { fontSize: 13, color: '#7a7663', marginTop: 4 } }, 'اس حصے تک آپ کی رسائی نہیں'),
+        h('div', { style: { fontSize: 13, color: '#7a7663', marginTop: 6 } }, 'Ask the owner to tick it for your login in Staff & Audit → Logins & access.'),
+      ),
+    ]);
+  }
 
   go = (route, params = {}) => {
     const guarded = ['settings', 'newplan'];
@@ -8170,11 +8190,13 @@ export default class App extends React.Component {
       { key: 'udharbook', label: 'Udhar Book', icon: '🤝', go: () => this.go('udharbook') },
       { group: 'Shop', key: 'staff',     label: 'Staff',       icon: '👷', go: () => this.go('staff') },
       { key: 'devices',   label: 'Device Lock', icon: '🔒', go: () => this.go('devices') },
-      ...(this._isSalesman() ? [] : [{ key: 'audit', label: 'Staff & Audit', icon: '🛡️', go: () => this.go('audit') }, { key: 'recovery', label: 'Recovery', icon: '🛵', go: () => this.go('recovery') }]),
+      { key: 'audit', label: 'Staff & Audit', icon: '🛡️', go: () => this.go('audit') },
+      { key: 'recovery', label: 'Recovery', icon: '🛵', go: () => this.go('recovery') },
       { key: 'automation', label: 'WA Automation', icon: '🤖', go: () => this.go('automation') },
       { key: 'stock', label: 'IMEI Stock', icon: '📲', go: () => this.go('stock') },
       { key: 'settings',  label: 'Settings',   icon: '⚙️', go: () => this.go('settings') },
-    ].map(x => ({ ...x, active: route === x.key || (x.key === 'customers' && isOnCustomer) }));
+    ].reduce((acc, x) => { acc.sec = x.group || acc.sec; if (this.canUse(x.key)) acc.list.push({ ...x, sec: acc.sec }); return acc; }, { sec: '', list: [] }).list
+      .map((x, i, a) => ({ ...x, group: i === 0 || a[i - 1].sec !== x.sec ? x.sec : undefined, active: route === x.key || (x.key === 'customers' && isOnCustomer) }));
 
     const mobileNavBase = { flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, padding: '8px 4px', borderRadius: 10, color: '#7a7663' };
     const mobileNavActive = { ...mobileNavBase, color: '#0f6b4b', background: '#eaf5ee' };
@@ -8184,9 +8206,9 @@ export default class App extends React.Component {
       { key: 'newplan',   label: 'New',       icon: '＋', go: () => this.go('newplan') },
       { key: 'plans',     label: 'Plans',     icon: '📋', go: () => this.go('plans') },
       { key: 'menu',      label: 'Menu',      icon: '☰',  go: () => this.setState({ menuOpen: true }) },
-    ].map(x => ({ ...x, active: route === x.key || (x.key === 'customers' && isOnCustomer) }));
+    ].filter(x => x.key === 'menu' || this.canUse(moduleOfRoute(x.key))).map(x => ({ ...x, active: route === x.key || (x.key === 'customers' && isOnCustomer) }));
 
-    if (route === 'udharbook') {
+    if (route === 'udharbook' && this.canUse('udharbook')) {
       const udharTab = this.state.udharTab || 'parties';
       const ubParties = this._getUdharParties();
       const ubReceivable = ubParties.reduce((s, p) => s + Math.max(0, p.balance), 0);
@@ -8418,6 +8440,7 @@ export default class App extends React.Component {
           {/* Screen area — extra top padding on mobile for fixed header */}
           <div style={{ padding: '22px 28px', flex: 1, width: '100%', maxWidth: 1320 }} className="screen-container">
             <div className="mobile-only" style={{ height: 56 }} />
+            {!this.canUse(moduleOfRoute(route)) ? this.renderNoAccess() : <>
             {route === 'dashboard'  && this.renderDashboard()}
             {route === 'customers'  && this.renderCustomers()}
             {route === 'customer'   && this.renderCustomerDetail()}
@@ -8436,10 +8459,11 @@ export default class App extends React.Component {
             {route === 'staff'      && this.renderStaff()}
             {route === 'settings'   && this.renderSettings()}
             {route === 'devices'    && <DevicesPanel embedded />}
-            {route === 'audit'      && !this._isSalesman() && <AuditPanel api={this.apiJson} />}
-            {route === 'recovery'   && !this._isSalesman() && <RecoveryPanel api={this.apiJson} />}
+            {route === 'audit'      && <AuditPanel api={this.apiJson} owner={!this.state.me || this.state.me.role === 'owner'} />}
+            {route === 'recovery'   && <RecoveryPanel api={this.apiJson} />}
             {route === 'automation' && <AutomationPanel api={this.apiJson} />}
             {route === 'stock'      && <StockPanel api={this.apiJson} />}
+            </>}
           </div>
         </main>
 
@@ -8483,11 +8507,12 @@ export default class App extends React.Component {
                   { icon: '🤝', label: 'Udhar Book', go: 'udharbook' },
                   { icon: '👷', label: 'Staff',      go: 'staff' },
                   { icon: '🔒', label: 'Device Lock', go: 'devices' },
-                  ...(this._isSalesman() ? [] : [{ icon: '🛡️', label: 'Staff & Audit', go: 'audit' }, { icon: '🛵', label: 'Recovery', go: 'recovery' }]),
+                  { icon: '🛡️', label: 'Staff & Audit', go: 'audit' },
+                  { icon: '🛵', label: 'Recovery', go: 'recovery' },
                   { icon: '🤖', label: 'WA Automation', go: 'automation' },
                   { icon: '📲', label: 'IMEI Stock', go: 'stock' },
                   { icon: '⚙️', label: 'Settings',  go: 'settings' },
-                ].map(item => (
+                ].filter(item => this.canUse(item.go)).map(item => (
                   <button key={item.go} onClick={() => { if (item.ext) { window.location.href = item.ext; return; } this.go(item.go); this.setState({ menuOpen: false }); }} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 14px', borderRadius: 12, background: this.state.route === item.go ? '#eaf5ee' : '#f7f5ef', color: this.state.route === item.go ? '#0f6b4b' : undefined, border: '1px solid #ece8dc', fontWeight: 600, fontSize: 14, position: 'relative', textAlign: 'left' }}>
                     <span style={{ fontSize: 18 }}>{item.icon}</span>
                     {item.label}
