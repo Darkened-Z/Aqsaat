@@ -1,5 +1,5 @@
-import { supabaseAdmin, SHOP_ID, requireMember } from '../../../lib/serverAuth';
-import { whoAmI } from '../../../lib/staff';
+import { supabaseAdmin, SHOP_ID } from '../../../lib/serverAuth';
+import { requireModule } from '../../../lib/staff';
 import { evaluate, unlockCode, UNLOCK_CODE_KINDS, LATEST_APP_VERSION } from '../../../lib/deviceLock';
 import { pokeDevices } from '../../../lib/fcm';
 import { SIM_MODES, simLabels, cleanSimNumber } from '../../../lib/simLock';
@@ -9,7 +9,8 @@ import { lockCoverage } from '../../../lib/lockCoverage';
 // Owner-only. GET lists devices with live status + today's unlock code.
 // POST applies an action to one device.
 export default async function handler(req, res) {
-  if (!(await requireMember(req, res))) return;
+  const me = await requireModule(req, res, 'devices');
+  if (!me) return;
 
   if (req.method === 'GET' && req.query.history) {
     const { data } = await supabaseAdmin.from('device_locations').select('at, lat, lng, acc')
@@ -44,9 +45,8 @@ export default async function handler(req, res) {
   }
 
   if (req.method === 'POST') {
-    // Lock/unlock/release/delete are the owner's call, not a salesman's.
-    const me = await whoAmI(req);
-    if (!me || !['owner', 'system'].includes(me.role)) return res.status(403).json({ error: 'Owner only' });
+    // Lock/unlock/release/delete: owner or a partner given Device Lock, never a salesman.
+    if (!['owner', 'system', 'partner'].includes(me.role)) return res.status(403).json({ error: 'Owner only' });
     const { deviceId, action, value } = req.body || {};
     if (!deviceId || !action) return res.status(400).json({ error: 'deviceId and action required' });
     if (action === 'rename') {

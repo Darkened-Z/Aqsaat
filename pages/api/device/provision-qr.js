@@ -1,5 +1,5 @@
 import QRCode from 'qrcode';
-import { requireMember } from '../../../lib/serverAuth';
+import { requireModule } from '../../../lib/staff';
 
 const PKG = 'com.warraich.devicelock';
 const ADMIN = PKG + '/' + PKG + '.AdminReceiver';
@@ -8,7 +8,7 @@ const ADMIN = PKG + '/' + PKG + '.AdminReceiver';
 // phone — the per-phone part is the claim code typed after the scan.
 export default async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
-  if (!(await requireMember(req, res))) return;
+  if (!(await requireModule(req, res, 'devices'))) return;
 
   const { apkUrl, checksum, ssid, wifiPass } = req.query;
   if (!apkUrl || !checksum)

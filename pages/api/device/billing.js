@@ -1,9 +1,10 @@
-import { supabaseAdmin, requireMember } from '../../../lib/serverAuth';
+import { supabaseAdmin } from '../../../lib/serverAuth';
+import { requireModule } from '../../../lib/staff';
 import { devKeyOk } from '../../../lib/devKey';
 
 // Lock billing payments. Any shop member reads; only the developer's browser marks months paid.
 export default async function handler(req, res) {
-  if (!(await requireMember(req, res))) return;
+  if (!(await requireModule(req, res, 'devices'))) return;
   const dev = devKeyOk(req);
 
   if (req.method === 'POST') {

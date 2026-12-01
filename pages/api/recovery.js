@@ -1,12 +1,12 @@
 import { supabaseAdmin, SHOP_ID } from '../../lib/serverAuth';
-import { requireRole, audit } from '../../lib/staff';
+import { requireModule, audit } from '../../lib/staff';
 import { updateShopData } from '../../lib/shopData';
 import { overdueList, applyCollection, pkToday } from '../../lib/recovery';
 
 // Recovery agents (and the owner): the overdue field list, and recording a cash
 // collection. Agents never get the shop data itself, only this trimmed view.
 export default async function handler(req, res) {
-  const me = await requireRole(req, res, ['agent', 'owner']);
+  const me = await requireModule(req, res, 'recovery');
   if (!me) return;
 
   if (req.method === 'GET') {

@@ -1,11 +1,12 @@
-import { supabaseAdmin, SHOP_ID, requireMember } from '../../lib/serverAuth';
+import { supabaseAdmin, SHOP_ID } from '../../lib/serverAuth';
+import { requireModule } from '../../lib/staff';
 import { updateShopData } from '../../lib/shopData';
 import { reconcile, stockReport, addUnits, changeUnit } from '../../lib/stock';
 
 // Shop members. GET links new plans to units by IMEI/serial (writes only if
 // something changed) and returns the stock report. POST add | remove | return.
 export default async function handler(req, res) {
-  if (!(await requireMember(req, res))) return;
+  if (!(await requireModule(req, res, 'stock'))) return;
 
   if (req.method === 'GET') {
     let report = null;
