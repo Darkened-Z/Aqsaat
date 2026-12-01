@@ -292,6 +292,7 @@ export default class Devices extends React.Component {
     return session ? session.access_token : '';
   };
   api = async (method, body) => {
+    if (method !== 'GET' && this.props.confirm && !(await this.props.confirm())) return new Response(JSON.stringify({ error: 'Cancelled — PIN not entered' }), { status: 400 });
     const t = await this.token();
     const resp = await fetch('/api/device/manage', {
       method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + t },
