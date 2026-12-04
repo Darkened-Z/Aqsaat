@@ -8,6 +8,7 @@ const panelLoading = () => <div style={{ padding: 30, color: '#7a7663' }}>Loadin
 const DevicesPanel = dynamic(() => import('./devices'), { ssr: false, loading: panelLoading });
 import { MODULE_KEYS, moduleOfRoute } from '../lib/modules';
 import { LoginCard, NewLoginFields, EditLoginFields, newLogin, ROLE_LABEL } from '../lib/ui/StaffLogin';
+import { Icon, icon } from '../lib/ui/icons';
 const AuditPanel = dynamic(() => import('./audit').then(m => m.Audit), { ssr: false, loading: panelLoading });
 const RecoveryPanel = dynamic(() => import('./recovery').then(m => m.Recovery), { ssr: false, loading: panelLoading });
 const AutomationPanel = dynamic(() => import('./automation').then(m => m.Automation), { ssr: false, loading: panelLoading });
@@ -139,6 +140,8 @@ export default class App extends React.Component {
     },
     addCustomerStep: 1,
     planFilter: 'all',
+    planPeriod: 'all',
+    planCategory: '',
     lateFeePanel: null,
     reportMonthPanel: null,
     editProductModal: { open: false, id: null, name: '', nameUr: '', category: 'Mobile', price: '', stock: '', emoji: '📦' },
@@ -2773,7 +2776,7 @@ export default class App extends React.Component {
       key,
       className,
       onClick,
-      style: { background: '#ffffff', border: '1px solid #ece8dc', borderRadius: 12, padding: 16, ...(onClick ? { cursor: 'pointer' } : {}), ...restStyle }
+      style: { background: '#ffffff', border: '1px solid #ece8dc', borderRadius: 14, padding: 16, ...(onClick ? { cursor: 'pointer' } : {}), ...restStyle }
     }, children);
   }
 
@@ -2818,30 +2821,31 @@ export default class App extends React.Component {
     const receivedTodayList = recentPayments.filter(r => r.pDiff === 0);
     const totalReceivedToday = receivedTodayList.reduce((s, r) => s + r.s.amount, 0);
 
-    const kpiCard = (label, ur, value, sub, tone, onClick) => {
-      const ac = { green: '#0f6b4b', amber: '#a26a10', red: '#a4362b', neutral: '#3a4a3f' }[tone];
-      return h('div', {
+    const kpiCard = (label, ur, value, sub, tone, onClick, extra) => {
+      const ac = { green: '#0f6b4b', amber: '#a26a10', red: '#a4362b', neutral: '#1a2b1f' }[tone];
+      const hero = extra && extra.hero;
+      return h('button', {
+        type: 'button',
         onClick,
-        className: onClick ? 'tap' : undefined,
+        className: 'tap',
         style: {
+          textAlign: 'left', width: '100%',
           background: '#ffffff',
-          border: '1px solid #ece8dc',
-          borderRadius: 12,
-          padding: '14px 16px 12px',
-          cursor: onClick ? 'pointer' : 'default',
-          userSelect: 'none',
-          display: 'flex', flexDirection: 'column',
+          border: '1px solid ' + (hero ? '#b9dcc8' : '#ece8dc'),
+          color: '#1a2b1f',
+          borderRadius: 16, padding: '16px 18px',
+          display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0,
         }
       },
-        h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 6 } },
-          h('div', { style: { fontSize: 11, fontWeight: 700, color: ac, textTransform: 'uppercase', letterSpacing: '0.06em', display: 'flex', alignItems: 'center', gap: 6 } }, h('span', { style: { width: 7, height: 7, borderRadius: 2, background: ac } }), label),
-          h('div', { className: 'ur', style: { fontSize: 11, color: '#7a7663' } }, ur),
+        h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 6, width: '100%' } },
+          h('span', { style: { fontSize: 12.5, fontWeight: 700, color: '#3a4a3f' } }, label),
+          h('span', { className: 'ur', style: { fontSize: 12, color: '#7a7663', lineHeight: 1.4 } }, ur),
         ),
-        h('div', { className: 'mono kpi-val', style: { fontSize: 24, fontWeight: 700, marginTop: 4, color: '#1a2b1f', letterSpacing: '-0.02em' } }, value),
-        h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginTop: 6, paddingTop: 8, borderTop: '1px solid #f2eee2' } },
-          h('span', { style: { fontSize: 11, color: '#7a7663' } }, sub || ''),
-          onClick ? h('span', { style: { fontSize: 11, color: ac, fontWeight: 700 } }, 'View ›') : null,
-        ),
+        h('div', { className: 'mono kpi-val', style: { fontSize: 26, fontWeight: 700, letterSpacing: '-0.03em', color: ac, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, value),
+        h('div', { style: { fontSize: 12, color: '#7a7663', minHeight: 16 } }, sub || ''),
+        hero
+          ? h('div', { style: { height: 6, borderRadius: 6, background: '#eaf5ee', overflow: 'hidden', marginTop: 4 } }, h('div', { style: { height: '100%', width: Math.round((extra.pct || 0) * 100) + '%', background: '#0f6b4b', borderRadius: 6 } }))
+          : h('span', { style: { fontSize: 12, fontWeight: 700, color: ac === '#1a2b1f' ? '#0f6b4b' : ac, marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 4 } }, 'View', icon('chevronRight', 14)),
       );
     };
 
@@ -3129,25 +3133,119 @@ export default class App extends React.Component {
       );
     })() : null;
 
-    const rowStyle = { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderTop: '1px solid #f2eee2' };
+    // ── This month: installments falling due this calendar month ──
+    const curMonthKey = this.todayStr().slice(0, 7);
+    let mExpected = 0, mCollected = 0, mLate = 0, mCount = 0, mPaidCount = 0;
+    plans.forEach(pl => pl.schedule.forEach(s => {
+      if (!(s.dueDate || '').startsWith(curMonthKey)) return;
+      mExpected += s.amount; mCount++;
+      if (s.paid) { mCollected += this._cashPaid(s); mPaidCount++; }
+      else if (this.dayDiff(s.dueDate) < 0) mLate += s.amount;
+    }));
+    const mBase = Math.max(mExpected, mCollected + mLate, 1);
+    const mPct = mExpected > 0 ? Math.round(mCollected / mExpected * 100) : 0;
+    const todayBase = totalReceivedToday + cashToday;
+    const totalLateFees = plans.reduce((a, p) => a + this.planStats(p).lateFees, 0);
+    const monthName = new Date().toLocaleDateString('en-PK', { month: 'long' });
 
-    return h('div', { className: 'screen' },
+    const avatar = (c, tone) => h('div', { style: { width: 40, height: 40, borderRadius: 12, background: (c && c.color) || (tone === 'red' ? '#fdecea' : '#eaf5ee'), display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 13, color: '#3a2f1a', flexShrink: 0 } }, (c && c.avatar) || '?');
+    const waBtn = (href) => h('a', { href, target: '_blank', rel: 'noopener', 'aria-label': 'Send WhatsApp reminder', title: 'Send reminder via WhatsApp', onClick: e => e.stopPropagation(), style: { width: 36, height: 36, borderRadius: 10, background: '#dcfce7', color: '#15803d', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } }, icon('whatsapp', 17));
+    const linkBtn = (label, onClick, color) => h('button', { onClick, style: { color: color || '#0f6b4b', fontWeight: 700, fontSize: 12.5, display: 'inline-flex', alignItems: 'center', gap: 3, padding: '6px 4px' } }, label, icon('chevronRight', 14));
+    const panel = (title, ur, action, body, extra) => h('section', { style: { background: '#ffffff', border: '1px solid #ece8dc', borderRadius: 16, overflow: 'hidden', minWidth: 0, ...(extra || {}) } },
+      h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '12px 18px', borderBottom: '1px solid #f2eee2' } },
+        h('h2', { style: { margin: 0, fontSize: 15.5, fontWeight: 800, letterSpacing: '-0.01em' } }, title),
+        ur ? h('span', { className: 'ur', style: { fontSize: 12, color: '#7a7663' } }, ur) : null,
+        h('div', { style: { marginLeft: 'auto' } }, action || null),
+      ),
+      body,
+    );
+    const empty = (text) => h('div', { style: { padding: '22px 18px', color: '#7a7663', fontSize: 13, display: 'flex', alignItems: 'center', gap: 8 } }, icon('check', 16, { style: { color: '#0f6b4b' } }), text);
+    const nameCol = (title, sub, subColor) => h('div', { style: { flex: 1, minWidth: 0 } },
+      h('div', { style: { fontWeight: 700, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, title),
+      h('div', { style: { fontSize: 12, color: subColor || '#7a7663', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: subColor ? 600 : 400 } }, sub),
+    );
+    const scroll = (rows, max) => h('div', { style: { maxHeight: max || 'none', overflowY: max ? 'auto' : 'visible' } }, rows);
+
+    return h('div', { className: 'screen', style: { display: 'flex', flexDirection: 'column', gap: 16 } },
       kpiModalEl,
-      h('div', { style: { display: 'flex', alignItems: 'flex-end', gap: 12, marginBottom: 16, flexWrap: 'wrap' } },
+      h('div', { style: { display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap' } },
         h('div', { style: { flex: 1, minWidth: 220 } },
-          h('div', { style: { fontSize: 12, color: '#7a7663', fontWeight: 600 } }, 'Assalam-o-Alaikum' + (this.state.settings.ownerName ? ', ' + this.state.settings.ownerName.split(' ')[0] : '')),
-          h('div', { style: { fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em', marginTop: 2 } }, new Date().toLocaleDateString('en-PK', { weekday: 'long', day: 'numeric', month: 'long' })),
+          h('div', { style: { fontSize: 13, color: '#7a7663', fontWeight: 600 } }, 'Assalam-o-Alaikum' + (this.state.settings.ownerName ? ', ' + this.state.settings.ownerName.split(' ')[0] : '')),
+          h('div', { style: { fontSize: 24, fontWeight: 800, letterSpacing: '-0.02em', marginTop: 2 } }, new Date().toLocaleDateString('en-PK', { weekday: 'long', day: 'numeric', month: 'long' })),
         ),
         h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
-          this.canUse('customers') && h('button', { className: 'btn', onClick: () => this.openAddCustomer(), style: { padding: '9px 14px', borderRadius: 10, background: '#ffffff', border: '1px solid #ece8dc', fontWeight: 600, fontSize: 13 } }, '👤 Add customer'),
-          this.canUse('plans') && h('button', { className: 'btn', onClick: () => this.go('plans'), style: { padding: '9px 14px', borderRadius: 10, background: '#ffffff', border: '1px solid #ece8dc', fontWeight: 600, fontSize: 13 } }, '💵 Collect payment'),
+          this.canUse('customers') && h('button', { className: 'btn', onClick: () => this.openAddCustomer(), style: { height: 42, padding: '0 14px', borderRadius: 11, background: '#ffffff', border: '1px solid #ece8dc', fontWeight: 700, fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 7 } }, icon('userPlus', 16), 'Add customer'),
+          this.canUse('plans') && h('button', { className: 'btn', onClick: () => this.go('plans'), style: { height: 42, padding: '0 14px', borderRadius: 11, background: '#ffffff', border: '1px solid #ece8dc', fontWeight: 700, fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 7 } }, icon('cash', 16), 'Collect payment'),
         ),
       ),
-      h('div', { className: 'kpi-grid', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(190px,1fr))', gap: 12, marginBottom: 16 } },
-        kpiCard('Cash Today',    'آج کی وصولی', this.fmtPKR(cashToday),       dueTodayList.length + ' installments due', 'green', () => this.setState({ dashKpiModal: 'today', dashKpiTab: dueTodayList.length > 0 ? 'due' : 'received' })),
-        kpiCard('Upcoming (7d)', 'اگلے ۷ دن',   this.fmtPKR(upcomingWeek),    upcomingList.length + ' installments', 'amber', () => this.setState({ dashKpiModal: 'upcoming' })),
-        kpiCard('Overdue',       'بقایا',        this.fmtPKR(overdueTotal),    overdueCount + ' late · +' + this.fmtPKR(plans.reduce((a, p) => a + this.planStats(p).lateFees, 0)) + ' fees', 'red', () => this.setState({ dashKpiModal: 'overdue' })),
-        kpiCard('Outstanding',   'باقی رقم',     this.fmtPKR(totalOutstanding), plans.filter(p => p.status === 'active').length + ' active plans', 'neutral', () => this.setState({ dashKpiModal: 'outstanding' })),
+      h('div', { className: 'kpi-grid kpi-new', style: { display: 'grid', gap: 12 } },
+        kpiCard('Collect today', 'آج کی وصولی', this.fmtPKR(cashToday), dueTodayList.length + ' due · ' + this.fmtPKR(totalReceivedToday) + ' received', 'green', () => this.setState({ dashKpiModal: 'today', dashKpiTab: dueTodayList.length > 0 ? 'due' : 'received' }), { hero: true, pct: todayBase > 0 ? totalReceivedToday / todayBase : 0 }),
+        kpiCard('Overdue', 'بقایا', this.fmtPKR(overdueTotal), overdueCount + ' late · +' + this.fmtPKR(totalLateFees) + ' fees', 'red', () => this.setState({ dashKpiModal: 'overdue' })),
+        kpiCard('Next 7 days', 'اگلے ۷ دن', this.fmtPKR(upcomingWeek), upcomingList.length + ' installments', 'amber', () => this.setState({ dashKpiModal: 'upcoming' })),
+        kpiCard('Outstanding', 'باقی رقم', this.fmtPKR(totalOutstanding), plans.filter(p => p.status === 'active').length + ' active plans', 'neutral', () => this.setState({ dashKpiModal: 'outstanding' })),
+      ),
+      h('div', { className: 'dash-grid' },
+        panel('Due today', 'آج کی اقساط', linkBtn('View all', () => this.setState({ dashKpiModal: 'today', dashKpiTab: 'due' })),
+          dueTodayList.length === 0 ? empty('No collections due today.')
+            : scroll(dueTodayList.map((row, i) => h('div', { key: i, className: 'list-row' },
+              avatar(row.c),
+              nameCol(row.c ? row.c.name : '—', (row.p ? row.p.name : '') + ' · #' + row.s.n + ' of ' + row.pl.months),
+              h('span', { className: 'hide-sm', style: { fontSize: 11.5, fontWeight: 700, padding: '4px 10px', borderRadius: 20, background: '#fdf2d9', color: '#7a5100', flexShrink: 0 } }, 'Due today'),
+              h('div', { className: 'mono', style: { fontWeight: 700, fontSize: 14, flexShrink: 0, minWidth: 74, textAlign: 'right' } }, this.fmtPKR(row.s.amount)),
+              row.c && row.c.phone ? waBtn(this.waPlanLink(row.c, row.p, row.pl, row.s)) : null,
+              h('button', { onClick: () => this.openPayment(row.pl.id, row.s.n), style: { height: 36, padding: '0 14px', borderRadius: 10, background: '#0f6b4b', color: '#ffffff', fontWeight: 700, fontSize: 13, flexShrink: 0 } }, 'Collect'),
+            )), 460),
+        ),
+        h('div', { style: { display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 } },
+          panel(monthName + ' so far', null, h('span', { style: { fontSize: 12.5, fontWeight: 700, color: '#0f6b4b' } }, mPct + '% collected'),
+            h('div', { style: { padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 14 } },
+              h('div', { style: { height: 12, borderRadius: 12, background: '#f2eee2', display: 'flex', overflow: 'hidden' } },
+                h('div', { style: { width: (mCollected / mBase * 100) + '%', background: '#0f6b4b' } }),
+                h('div', { style: { width: (mLate / mBase * 100) + '%', background: '#d14b3f' } }),
+              ),
+              h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 8 } },
+                [['Collected', mCollected, '#0f6b4b', mPaidCount + ' of ' + mCount], ['Late', mLate, '#a4362b', 'past due date'], ['Expected', mExpected, '#1a2b1f', mCount + ' installments']].map(([lbl, v, col, sub]) =>
+                  h('div', { key: lbl, style: { minWidth: 0 } },
+                    h('div', { style: { fontSize: 11.5, color: '#7a7663', fontWeight: 700 } }, lbl),
+                    h('div', { className: 'mono', style: { fontSize: 14, fontWeight: 700, color: col, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, this.fmtPKR(v)),
+                    h('div', { style: { fontSize: 11, color: '#7a7663' } }, sub),
+                  )),
+              ),
+            ),
+          ),
+          panel('Overdue', 'بقایا اقساط', this.canUse('reminders') && linkBtn('Remind', () => this.go('reminders'), '#a4362b'),
+            overdueList.length === 0 ? empty('All caught up.')
+              : scroll(overdueList.map((row, i) => h('div', { key: i, className: 'list-row' },
+                avatar(row.c, 'red'),
+                nameCol(row.c ? row.c.name : '—', Math.abs(row.diff) + ' days late · ' + (row.p ? row.p.name : ''), '#a4362b'),
+                h('div', { className: 'mono', style: { fontWeight: 700, fontSize: 13.5, color: '#a4362b', flexShrink: 0 } }, this.fmtPKR(row.s.amount)),
+                row.c && row.c.phone ? waBtn(this.waPlanLink(row.c, row.p, row.pl, row.s)) : null,
+                h('button', { 'aria-label': 'Collect from ' + (row.c ? row.c.name : ''), title: 'Collect', onClick: () => this.openPayment(row.pl.id, row.s.n), style: { width: 36, height: 36, borderRadius: 10, background: '#fdecea', color: '#a4362b', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } }, icon('cash', 17)),
+              )), 360),
+          ),
+        ),
+      ),
+      h('div', { className: 'dash-pair' },
+        panel('Upcoming this week', 'اس ہفتے', upcomingList.length ? linkBtn('All', () => this.setState({ dashKpiModal: 'upcoming' })) : null,
+          upcomingList.length === 0 ? empty('Nothing due in the next 7 days.')
+            : scroll(upcomingList.map((row, i) => h('div', { key: i, className: 'list-row' },
+              h('div', { style: { width: 40, height: 40, borderRadius: 12, background: '#fdf2d9', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } },
+                h('div', { style: { fontSize: 14, fontWeight: 800, color: '#a26a10', lineHeight: 1 } }, new Date(row.s.dueDate).getDate()),
+                h('div', { style: { fontSize: 9, color: '#a26a10', textTransform: 'uppercase', fontWeight: 700 } }, new Date(row.s.dueDate).toLocaleDateString('en', { month: 'short' })),
+              ),
+              nameCol(row.c ? row.c.name : '—', (row.diff === 1 ? 'Tomorrow' : 'In ' + row.diff + ' days') + ' · ' + (row.p ? row.p.name : '')),
+              h('div', { className: 'mono', style: { fontWeight: 700, fontSize: 13.5, flexShrink: 0 } }, this.fmtPKR(row.s.amount)),
+              row.c && row.c.phone ? waBtn(this.waPlanLink(row.c, row.p, row.pl, row.s)) : null,
+            )), 380),
+        ),
+        panel('Recent payments', 'حالیہ ادائیگیاں', recentPayments.length ? h('span', { style: { fontSize: 12, color: '#7a7663', fontWeight: 600 } }, 'Last 14 days') : null,
+          recentPayments.length === 0 ? empty('No payments in the last 14 days.')
+            : scroll(recentPayments.map((row, i) => h('div', { key: i, className: 'list-row' },
+              h('div', { style: { width: 32, height: 32, borderRadius: '50%', background: '#eaf5ee', color: '#0f6b4b', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } }, icon('check', 16, { stroke: 2.5 })),
+              nameCol(row.c ? row.c.name : '—', (row.pDiff === 0 ? 'Today' : row.pDiff === 1 ? 'Yesterday' : row.pDiff + ' days ago') + ' · ' + (row.p ? row.p.name : '')),
+              h('div', { className: 'mono', style: { fontWeight: 700, fontSize: 13.5, color: '#0f6b4b', flexShrink: 0 } }, '+' + this.fmtPKR(row.s.amount)),
+            )), 380),
+        ),
       ),
       (() => {
         const udpiList = this.activeUdpiEntries();
@@ -3213,7 +3311,7 @@ export default class App extends React.Component {
         const initials = (name) => (name || '').split(' ').map(w => w[0]).slice(0, 2).join('').toUpperCase();
 
         if (!this.canUse('udharbook')) return null;
-        return h('div', { style: { marginBottom: 12 } },
+        return h('div', null,
           this.card([
             this.sectionHeader('Recent Dues', 'اُدھار واجبات', this.canUse('udharbook') && h('button', { onClick: () => this.go('udharbook'), style: { color: '#0f6b4b', fontWeight: 600, fontSize: 12 } }, 'Full Book →')),
             h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(260px,1fr))', gap: '2px 12px' } },
@@ -3266,103 +3364,7 @@ export default class App extends React.Component {
           ]),
         );
       })(),
-      h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', gap: 12 } },
-        this.card([
-          this.sectionHeader('Due Today', 'آج کی اقساط', this.canUse('plans') && h('button', { onClick: () => this.go('plans'), style: { color: '#0f6b4b', fontWeight: 600, fontSize: 12 } }, 'View all →')),
-          dueTodayList.length === 0
-            ? h('div', { style: { padding: '14px 0', color: '#7a7663', fontSize: 13 } }, '🎉 No collections due today.')
-            : dueTodayList.slice(0, 6).map((row, i) =>
-              h('div', { key: i, style: { ...rowStyle, borderTopColor: i === 0 ? 'transparent' : '#f2eee2' } },
-                h('div', { style: { width: 32, height: 32, borderRadius: 8, background: row.c.color, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 11, color: '#3a2f1a', flexShrink: 0 } }, row.c.avatar),
-                h('div', { style: { flex: 1, minWidth: 0 } },
-                  h('div', { style: { fontWeight: 600, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.c.name),
-                  h('div', { style: { fontSize: 11, color: '#7a7663', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.p.name + ' · #' + row.s.n + '/' + row.pl.months),
-                ),
-                h('div', { style: { textAlign: 'right', flexShrink: 0 } },
-                  h('div', { className: 'mono', style: { fontWeight: 700, fontSize: 13 } }, this.fmtPKR(row.s.amount)),
-                  h('div', { style: { display: 'flex', gap: 4, marginTop: 2, justifyContent: 'flex-end', alignItems: 'center' } },
-                    row.c && row.c.phone ? h('a', {
-                      href: this.waPlanLink(row.c, row.p, row.pl, row.s),
-                      target: '_blank',
-                      rel: 'noopener',
-                      title: 'Send reminder via WhatsApp',
-                      style: { background: '#dcfce7', color: '#15803d', padding: '3px 7px', borderRadius: 6, fontSize: 11, fontWeight: 700, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }
-                    }, '💬') : null,
-                    h('button', { onClick: () => this.openPayment(row.pl.id, row.s.n), style: { background: '#0f6b4b', color: 'white', padding: '3px 8px', borderRadius: 6, fontSize: 10, fontWeight: 600 } }, 'Collect →'),
-                  ),
-                ),
-              )),
-        ]),
-        this.card([
-          this.sectionHeader('Overdue', 'بقایا اقساط', this.canUse('reminders') && h('button', { onClick: () => this.go('reminders'), style: { color: '#a4362b', fontWeight: 600, fontSize: 12 } }, 'Remind →')),
-          overdueList.length === 0
-            ? h('div', { style: { padding: '14px 0', color: '#7a7663', fontSize: 13 } }, '✨ All caught up.')
-            : overdueList.slice(0, 6).map((row, i) =>
-              h('div', { key: i, style: { ...rowStyle, borderTopColor: i === 0 ? 'transparent' : '#f2eee2' } },
-                h('div', { style: { width: 32, height: 32, borderRadius: 8, background: row.c.color, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 11, color: '#3a2f1a', flexShrink: 0 } }, row.c.avatar),
-                h('div', { style: { flex: 1, minWidth: 0 } },
-                  h('div', { style: { fontWeight: 600, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.c.name),
-                  h('div', { style: { fontSize: 11, color: '#a4362b', fontWeight: 500 } }, Math.abs(row.diff) + ' days late'),
-                ),
-                h('div', { style: { textAlign: 'right', flexShrink: 0 } },
-                  h('div', { className: 'mono', style: { fontWeight: 700, fontSize: 13, color: '#a4362b' } }, this.fmtPKR(row.s.amount)),
-                  h('div', { style: { display: 'flex', gap: 4, marginTop: 2, justifyContent: 'flex-end', alignItems: 'center' } },
-                    row.c && row.c.phone ? h('a', {
-                      href: this.waPlanLink(row.c, row.p, row.pl, row.s),
-                      target: '_blank',
-                      rel: 'noopener',
-                      title: 'Send reminder via WhatsApp',
-                      style: { background: '#dcfce7', color: '#15803d', padding: '3px 7px', borderRadius: 6, fontSize: 11, fontWeight: 700, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }
-                    }, '💬') : null,
-                    h('button', { onClick: () => this.openPayment(row.pl.id, row.s.n), style: { background: '#fdecea', color: '#a4362b', padding: '3px 8px', borderRadius: 6, fontSize: 10, fontWeight: 600 } }, 'Follow up →'),
-                  ),
-                ),
-              )),
-        ]),
-      ),
-      this.canUse('devices') && h('div', { style: { marginTop: 12 } }, this.renderLockCompare()),
-      h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', gap: 12, marginTop: 12 } },
-        this.card([
-          this.sectionHeader('Upcoming this week', 'اس ہفتے', null),
-          upcomingList.length === 0
-            ? h('div', { style: { padding: '14px 0', color: '#7a7663', fontSize: 13 } }, 'Nothing upcoming.')
-            : upcomingList.map((row, i) =>
-              h('div', { key: i, style: rowStyle },
-                h('div', { style: { width: 36, height: 36, borderRadius: 8, background: '#fdf2d9', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } },
-                  h('div', { style: { fontSize: 13, fontWeight: 800, color: '#a26a10', lineHeight: 1 } }, new Date(row.s.dueDate).getDate()),
-                  h('div', { style: { fontSize: 8, color: '#a26a10', textTransform: 'uppercase', fontWeight: 700 } }, new Date(row.s.dueDate).toLocaleDateString('en', { month: 'short' })),
-                ),
-                h('div', { style: { flex: 1, minWidth: 0 } },
-                  h('div', { style: { fontWeight: 600, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.c.name),
-                  h('div', { style: { fontSize: 11, color: '#7a7663' } }, 'in ' + row.diff + 'd · ' + row.p.name),
-                ),
-                h('div', { style: { textAlign: 'right', flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 } },
-                  h('div', { className: 'mono', style: { fontWeight: 700, fontSize: 13 } }, this.fmtPKR(row.s.amount)),
-                  row.c && row.c.phone ? h('a', {
-                    href: this.waPlanLink(row.c, row.p, row.pl, row.s),
-                    target: '_blank',
-                    rel: 'noopener',
-                    title: 'Send reminder via WhatsApp',
-                    style: { background: '#dcfce7', color: '#15803d', padding: '2px 7px', borderRadius: 6, fontSize: 11, fontWeight: 700, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }
-                  }, '💬') : null,
-                ),
-              )),
-        ]),
-        this.card([
-          this.sectionHeader('Recent payments', 'حالیہ ادائیگیاں', null),
-          recentPayments.length === 0
-            ? h('div', { style: { padding: '14px 0', color: '#7a7663', fontSize: 13 } }, 'No recent payments.')
-            : recentPayments.map((row, i) =>
-              h('div', { key: i, style: rowStyle },
-                h('div', { style: { width: 28, height: 28, borderRadius: '50%', background: '#eaf5ee', color: '#0f6b4b', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 12, flexShrink: 0 } }, '✓'),
-                h('div', { style: { flex: 1, minWidth: 0 } },
-                  h('div', { style: { fontWeight: 600, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.c.name),
-                  h('div', { style: { fontSize: 11, color: '#7a7663' } }, row.pDiff === 0 ? 'Today' : row.pDiff + 'd ago · ' + row.p.name),
-                ),
-                h('div', { className: 'mono', style: { fontWeight: 700, fontSize: 13, color: '#0f6b4b', flexShrink: 0 } }, '+ ' + this.fmtPKR(row.s.amount)),
-              )),
-        ]),
-      ),
+      this.canUse('devices') && h('div', null, this.renderLockCompare()),
       (() => {
         const le = this.activeLedger().filter(x => !x.udpiRef && x.category !== 'Udhar' && x.category !== 'Udhar Return' && !this._isPlanLedgerEntry(x));
         const curMonth = this.todayStr().slice(0, 7);
@@ -3371,8 +3373,8 @@ export default class App extends React.Component {
         const mExp = mEntries.filter(x => x.type === 'expense').reduce((s, x) => s + x.amount, 0);
         const mNet = mInc - mExp;
         if (le.length === 0 || !this.canUse('ledger')) return null;
-        return h('div', { className: 'tap', style: { display: 'flex', alignItems: 'center', gap: 12, marginTop: 12, padding: '12px 16px', background: '#ffffff', border: '1px solid #ece8dc', borderRadius: 12, flexWrap: 'wrap', cursor: 'pointer' }, onClick: () => this.go('ledger') },
-          h('div', { style: { fontSize: 14, fontWeight: 700 } }, '📒 This Month Ledger'),
+        return h('div', { className: 'tap', style: { display: 'flex', alignItems: 'center', gap: 12, padding: '14px 18px', background: '#ffffff', border: '1px solid #ece8dc', borderRadius: 16, flexWrap: 'wrap', cursor: 'pointer' }, onClick: () => this.go('ledger') },
+          h('div', { style: { fontSize: 14, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 8 } }, icon('ledger', 17, { style: { color: '#0f6b4b' } }), 'This month in the ledger'),
           h('div', { style: { display: 'flex', gap: 14, marginLeft: 'auto' } },
             h('span', { className: 'mono', style: { fontSize: 13, fontWeight: 700, color: '#0f6b4b' } }, '↑ ' + this.fmtPKR(mInc)),
             h('span', { className: 'mono', style: { fontSize: 13, fontWeight: 700, color: '#b91c1c' } }, '↓ ' + this.fmtPKR(mExp)),
@@ -3500,9 +3502,9 @@ export default class App extends React.Component {
     const c = this.state.customers.find(x => x.id === pl.customerId);
     const st = this.planStats(pl);
     const isOverdue = st.overdue.length > 0;
-    return h('div', { key: pl.id, style: { background: '#ffffff', border: '1px solid #ece8dc', borderRadius: 12, padding: 20 } },
+    return h('div', { key: pl.id, style: { background: '#ffffff', border: '1px solid #ece8dc', borderRadius: 16, padding: 20 } },
       h('div', { style: { display: 'flex', gap: 16, alignItems: 'flex-start', flexWrap: 'wrap' } },
-        h('div', { style: { width: 56, height: 56, borderRadius: 14, background: '#f4f1e6', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26 } }, p.emoji),
+        h('div', { style: { width: 52, height: 52, borderRadius: 14, background: '#f4f1e6', color: '#3a4a3f', display: 'flex', alignItems: 'center', justifyContent: 'center' } }, icon(p && this.isPhoneCat(p.category) ? 'phone' : p && this.isVehicleCat(p.category) ? 'bike' : 'box', 24)),
         h('div', { style: { flex: 1, minWidth: 180 } },
           h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
             h('div', { style: { fontSize: 16, fontWeight: 700 } }, p.name),
@@ -3561,16 +3563,16 @@ export default class App extends React.Component {
           ? h('div', { style: { fontSize: 13, color: '#5a6a5f' } }, 'Next: ' + this.fmtDate(st.next.dueDate) + ' · ', h('span', { className: 'mono', style: { fontWeight: 700 } }, this.fmtPKR(st.next.amount)))
           : h('div', {}),
         h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
-          h('button', { onClick: () => this.openEditPlan(pl.id), style: { background: '#eaf5ee', color: '#0f6b4b', padding: '8px 10px', borderRadius: 8, fontSize: 13, fontWeight: 600 } }, '✎'),
-          h('a', { href: '/agreement?plan=' + encodeURIComponent(pl.id), title: 'Installment agreement', style: { background: pl.agreement && pl.agreement.signedAt ? '#eaf5ee' : '#f4f1e6', color: '#0f6b4b', padding: '8px 10px', borderRadius: 8, fontSize: 13, fontWeight: 600, textDecoration: 'none' } }, pl.agreement && pl.agreement.signedAt ? '📄✓' : '📄'),
-          h('button', { onClick: () => this.openDeletePlan(pl.id), style: { background: '#fdecea', color: '#a4362b', padding: '8px 10px', borderRadius: 8, fontSize: 13, fontWeight: 600 } }, '🗑'),
-          h('button', { onClick: () => this.toggleLateFeePanel(pl.id), title: 'Late fee settings', style: { background: this.state.lateFeePanel === pl.id ? '#fef3c7' : '#f4f1e6', color: '#a26a10', padding: '8px 10px', borderRadius: 8, fontSize: 13, fontWeight: 600 } }, '⚙'),
-          h('button', { onClick: () => this.toggleReportMonthPanel(pl.id), title: 'Report month', style: { background: this.state.reportMonthPanel === pl.id || pl.reportMonth ? '#eaf0ff' : '#f4f1e6', color: '#3b5bdb', padding: '8px 10px', borderRadius: 8, fontSize: 13, fontWeight: 600 } }, '📊'),
+          h('button', { onClick: () => this.openEditPlan(pl.id), 'aria-label': 'Edit plan', title: 'Edit plan', style: { background: '#eaf5ee', color: '#0f6b4b', width: 38, height: 38, borderRadius: 10, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' } }, icon('edit', 17)),
+          h('a', { href: '/agreement?plan=' + encodeURIComponent(pl.id), title: pl.agreement && pl.agreement.signedAt ? 'Agreement signed' : 'Installment agreement', 'aria-label': 'Installment agreement', style: { background: pl.agreement && pl.agreement.signedAt ? '#eaf5ee' : '#f4f1e6', color: '#0f6b4b', width: 38, height: 38, borderRadius: 10, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none' } }, icon(pl.agreement && pl.agreement.signedAt ? 'fileCheck' : 'file', 17)),
+          h('button', { onClick: () => this.openDeletePlan(pl.id), 'aria-label': 'Delete plan', title: 'Delete plan', style: { background: '#fdecea', color: '#a4362b', width: 38, height: 38, borderRadius: 10, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' } }, icon('trash', 17)),
+          h('button', { onClick: () => this.toggleLateFeePanel(pl.id), title: 'Late fee settings', 'aria-label': 'Late fee settings', style: { background: this.state.lateFeePanel === pl.id ? '#fef3c7' : '#f4f1e6', color: '#a26a10', width: 38, height: 38, borderRadius: 10, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' } }, icon('sliders', 17)),
+          h('button', { onClick: () => this.toggleReportMonthPanel(pl.id), title: 'Report month', 'aria-label': 'Report month', style: { background: this.state.reportMonthPanel === pl.id || pl.reportMonth ? '#eaf0ff' : '#f4f1e6', color: '#3b5bdb', width: 38, height: 38, borderRadius: 10, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' } }, icon('reports', 17)),
           pl.status !== 'completed' && st.next && c.phone
-            ? h('a', { href: this.waPlanLink(c, p, pl, st.next), target: '_blank', rel: 'noopener', style: { background: '#dcfce7', color: '#15803d', padding: '8px 10px', borderRadius: 8, fontSize: 13, fontWeight: 600, textDecoration: 'none' } }, '💬')
+            ? h('a', { href: this.waPlanLink(c, p, pl, st.next), target: '_blank', rel: 'noopener', 'aria-label': 'WhatsApp reminder', title: 'Send reminder via WhatsApp', style: { background: '#dcfce7', color: '#15803d', width: 38, height: 38, borderRadius: 10, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none' } }, icon('whatsapp', 17))
             : null,
           pl.status !== 'completed' && st.next
-            ? h('button', { onClick: () => this.openPayment(pl.id, st.next.n), style: { background: '#0f6b4b', color: 'white', padding: '8px 14px', borderRadius: 8, fontSize: 13, fontWeight: 600 } }, 'Record Payment →')
+            ? h('button', { onClick: () => this.openPayment(pl.id, st.next.n), style: { background: '#0f6b4b', color: 'white', height: 38, padding: '0 16px', borderRadius: 10, fontSize: 13, fontWeight: 700 } }, 'Record Payment')
             : null,
         ),
       ),
@@ -3697,14 +3699,35 @@ export default class App extends React.Component {
     );
   }
 
+  // [from, to] as local YYYY-MM-DD for a Plans period, or null for all time.
+  _planPeriodRange(period) {
+    const now = new Date();
+    const ds = d => this._localDateStr(d);
+    const y = now.getFullYear(), m = now.getMonth();
+    if (period === 'today') return [ds(now), ds(now)];
+    if (period === 'week') { const s = new Date(now); s.setDate(now.getDate() - ((now.getDay() + 6) % 7)); return [ds(s), ds(now)]; }
+    if (period === 'month') return [ds(new Date(y, m, 1)), ds(new Date(y, m + 1, 0))];
+    if (period === 'lastmonth') return [ds(new Date(y, m - 1, 1)), ds(new Date(y, m, 0))];
+    if (period === '3months') return [ds(new Date(y, m - 2, 1)), ds(new Date(y, m + 1, 0))];
+    if (period === 'year') return [ds(new Date(y, 0, 1)), ds(new Date(y, 11, 31))];
+    return null;
+  }
+
   renderPlans() {
     const h = this.h;
     const filter = this.state.planFilter || 'all';
     const q = this.state.searchQuery.toLowerCase();
+    const products = this.state.products || [];
+    const customers = this.state.customers || [];
+    const prodOf = pl => products.find(x => x.id === pl.productId);
+    const custOf = pl => customers.find(x => x.id === pl.customerId);
+    const statCache = {};
+    const statsOf = pl => statCache[pl.id] || (statCache[pl.id] = this.planStats(pl));
+
     let plans = this.activePlans().slice().sort((a, b) => (b.id || '').localeCompare(a.id || ''));
     if (q) plans = plans.filter(pl => {
-      const c = (this.state.customers || []).find(x => x.id === pl.customerId);
-      const p = this.activeProducts().find(x => x.id === pl.productId);
+      const c = custOf(pl);
+      const p = prodOf(pl);
       return (c && (((c.name || '').toLowerCase().includes(q)) || ((c.nameUr || '').includes(q)) || ((c.phone || '').includes(q))))
         || (p && (p.name || '').toLowerCase().includes(q))
         || (pl.voucherNo || '').toLowerCase().includes(q)
@@ -3713,18 +3736,145 @@ export default class App extends React.Component {
         || (pl.engineNo || '').toLowerCase().includes(q)
         || (pl.serialNo || '').toLowerCase().includes(q);
     });
+
+    // Period (by sale date), product category and sort narrow everything below,
+    // status counts and the summary included, so the numbers match the list.
+    const period = this.state.planPeriod || 'all';
+    const category = this.state.planCategory || '';
+    const sort = this.state.planSort || 'newest';
+    const from = this.state.planFrom || '';
+    const to = this.state.planTo || '';
+    const range = period === 'custom' ? [from || '0000-01-01', to || '9999-12-31'] : this._planPeriodRange(period);
+    const catOf = pl => { const p = prodOf(pl); return (p && p.category) || 'Other'; };
+    const inScope = pl => (!range || ((pl.startDate || '') >= range[0] && (pl.startDate || '') <= range[1])) && (!category || catOf(pl) === category);
+    plans = plans.filter(inScope);
+    const isLate = pl => statsOf(pl).overdue.length > 0;
+    const scoped = plans;
     if (filter === 'active') plans = plans.filter(p => p.status === 'active');
     if (filter === 'completed') plans = plans.filter(p => p.status === 'completed');
-    if (filter === 'overdue') plans = plans.filter(p => this.planStats(p).overdue.length > 0);
-    const filters = [['all', 'All', this.activePlans().length], ['active', 'Active', this.activePlans().filter(p => p.status === 'active').length], ['overdue', 'Overdue', this.activePlans().filter(p => this.planStats(p).overdue.length > 0).length], ['completed', 'Completed', this.activePlans().filter(p => p.status === 'completed').length]];
-    return h('div', { className: 'screen' },
-      h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, flexWrap: 'wrap', gap: 12 } },
-        h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
-          filters.map(([k, l, n]) => h('button', { key: k, onClick: () => this.setState({ planFilter: k }), style: { padding: '8px 14px', borderRadius: 20, fontSize: 13, fontWeight: 600, background: filter === k ? '#1a2b1f' : '#ffffff', color: filter === k ? '#ffffff' : '#3a4a3f', border: '1px solid ' + (filter === k ? '#1a2b1f' : '#ece8dc') } }, l + ' · ' + n)),
+    if (filter === 'overdue') plans = plans.filter(isLate);
+    const nextDue = pl => { const st = statsOf(pl); return pl.status === 'completed' || !st.next ? '9999-12-31' : (st.overdue[0] ? st.overdue[0].dueDate : st.next.dueDate); };
+    if (sort === 'due') plans = plans.slice().sort((a, b) => nextDue(a).localeCompare(nextDue(b)));
+    if (sort === 'remaining') plans = plans.slice().sort((a, b) => statsOf(b).remaining - statsOf(a).remaining);
+    if (sort === 'overdue') plans = plans.slice().sort((a, b) => (statsOf(b).overdue.length - statsOf(a).overdue.length) || nextDue(a).localeCompare(nextDue(b)));
+
+    const statuses = [['all', 'All', scoped.length], ['active', 'Active', scoped.filter(p => p.status === 'active').length], ['overdue', 'Overdue', scoped.filter(isLate).length], ['completed', 'Completed', scoped.filter(p => p.status === 'completed').length]];
+    const allActive = this.activePlans();
+    const catCount = {};
+    allActive.forEach(pl => { const c = catOf(pl); catCount[c] = (catCount[c] || 0) + 1; });
+    const usedCats = Object.keys(catCount).sort();
+    const catOpts = category && !usedCats.includes(category) ? [...usedCats, category] : usedCats;
+    const periods = [['all', 'All time'], ['today', 'Today'], ['week', 'This week'], ['month', 'This month'], ['lastmonth', 'Last month'], ['3months', 'Last 3 months'], ['year', 'This year'], ['custom', 'Custom dates…']];
+    const sorts = [['newest', 'Newest first'], ['due', 'Next due date'], ['remaining', 'Most remaining'], ['overdue', 'Most overdue']];
+    const filtered = period !== 'all' || !!category || sort !== 'newest' || filter !== 'all';
+
+    const sum = plans.reduce((a, pl) => { const st = statsOf(pl); a.total += st.total; a.paid += st.paidAmount; a.rem += st.remaining; return a; }, { total: 0, paid: 0, rem: 0 });
+    const periodLabel = (periods.find(x => x[0] === period) || periods[0])[1].replace('…', '');
+    const limit = this.state.planLimit || 30;
+    const shown = plans.slice(0, limit);
+    const open = this.state.planOpen || {};
+    const toggle = id => this.setState({ planOpen: { ...open, [id]: !open[id] } });
+
+    const selWrap = (active, iconName, label, sel) => h('label', { className: 'fsel', style: { height: 42, display: 'flex', alignItems: 'center', gap: 7, padding: '0 10px 0 12px', borderRadius: 11, border: '1px solid ' + (active ? '#0f6b4b' : '#ece8dc'), background: active ? '#eaf5ee' : '#ffffff', color: active ? '#0f6b4b' : '#3a4a3f', fontSize: 13, fontWeight: 700, position: 'relative' } },
+      icon(iconName, 16), h('span', { className: 'hide-sm', style: { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' } }, label),
+      sel, icon('chevronDown', 14, { style: { pointerEvents: 'none', marginLeft: -4 } }));
+    const selStyle = { border: 'none', outline: 'none', background: 'transparent', color: 'inherit', font: 'inherit', fontWeight: 700, height: 40, paddingRight: 4, flex: 1, minWidth: 0, cursor: 'pointer' };
+    const dateInput = (value, key, label) => h('label', { className: 'fsel', style: { height: 42, display: 'flex', alignItems: 'center', gap: 6, padding: '0 10px', borderRadius: 11, border: '1px solid #0f6b4b', background: '#ffffff', fontSize: 12, fontWeight: 700, color: '#0f6b4b' } }, label,
+      h('input', { type: 'date', value, onChange: e => this.setState({ [key]: e.target.value }), style: { border: 'none', outline: 'none', background: 'transparent', font: 'inherit', fontSize: 13, color: '#1a2b1f', minWidth: 0, flex: 1 } }));
+
+    const sumCard = (label, value, color) => h('div', { style: { background: '#ffffff', border: '1px solid #ece8dc', borderRadius: 14, padding: '14px 16px', minWidth: 0 } },
+      h('div', { style: { fontSize: 12, fontWeight: 700, color: '#7a7663' } }, label),
+      h('div', { className: 'mono', style: { fontSize: 20, fontWeight: 700, color: color || '#1a2b1f', marginTop: 4, letterSpacing: '-0.02em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, value));
+
+    const kindIcon = p => !p ? 'box' : this.isPhoneCat(p.category) ? 'phone' : this.isVehicleCat(p.category) ? 'bike' : 'box';
+    const row = pl => {
+      const p = prodOf(pl); const c = custOf(pl); const st = statsOf(pl);
+      const late = st.overdue.length > 0; const done = pl.status === 'completed';
+      const tag = done ? ['Completed', '#eaf5ee', '#0f6b4b'] : late ? ['Overdue', '#fdecea', '#a4362b'] : ['Active', '#fdf2d9', '#7a5100'];
+      const segs = pl.schedule.length <= 24;
+      const nextS = st.next;
+      const oldestLate = st.overdue[0];
+      const nd = nextS ? this.dayDiff(nextS.dueDate) : null;
+      const dueLabel = done || !nextS ? ['Paid off', '#7a7663'] : late ? [Math.abs(this.dayDiff(oldestLate.dueDate)) + ' days late', '#a4362b'] : nd === 0 ? ['Due today', '#a26a10'] : ['Due ' + this.fmtDate(nextS.dueDate), '#1a2b1f'];
+      const isOpen = !!open[pl.id];
+      return h('div', { key: pl.id, style: { borderTop: '1px solid #f2eee2' } },
+        h('div', { className: 'plan-row', onClick: () => toggle(pl.id) },
+          h('div', { className: 'pr-who', style: { display: 'flex', alignItems: 'center', gap: 12 } },
+            h('div', { style: { width: 42, height: 42, borderRadius: 12, background: '#f4f1e6', color: '#3a4a3f', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } }, icon(kindIcon(p), 20)),
+            h('div', { style: { minWidth: 0 } },
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+                h('span', { style: { fontWeight: 700, fontSize: 14.5 } }, c ? c.name : '—'),
+                h('span', { style: { fontSize: 10.5, fontWeight: 800, letterSpacing: '0.03em', padding: '2px 8px', borderRadius: 20, background: tag[1], color: tag[2] } }, tag[0].toUpperCase()),
+              ),
+              h('div', { style: { fontSize: 12.5, color: '#7a7663', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, (p ? p.name : 'Product') + (pl.voucherNo ? ' · ' : ''), pl.voucherNo ? h('span', { className: 'mono', style: { fontSize: 11.5 } }, pl.voucherNo) : null),
+            ),
+          ),
+          h('div', { className: 'pr-prog', style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+            segs
+              ? h('div', { style: { display: 'flex', gap: 3 } }, pl.schedule.map(sc => {
+                  const od = !sc.paid && this.dayDiff(sc.dueDate) < 0;
+                  const nx = nextS && nextS.n === sc.n && !od;
+                  return h('div', { key: sc.n, title: '#' + sc.n + ' · ' + (sc.paid ? 'paid' : od ? 'late' : 'due ' + this.fmtDate(sc.dueDate)), style: { flex: 1, height: 8, borderRadius: 3, background: sc.paid ? '#0f6b4b' : od ? '#d14b3f' : nx ? '#e0a526' : '#ece8dc' } });
+                }))
+              : h('div', { style: { height: 8, borderRadius: 4, background: '#ece8dc', overflow: 'hidden' } }, h('div', { style: { height: '100%', width: (st.progress * 100) + '%', background: '#0f6b4b' } })),
+            h('div', { style: { fontSize: 12, color: '#7a7663', fontWeight: 600 } }, this.fmtPKR(st.paidAmount) + ' of ' + this.fmtPKR(st.total) + ' · ' + Math.round(st.progress * 100) + '%'),
+          ),
+          h('div', { className: 'pr-next' },
+            h('div', { style: { fontSize: 13.5, fontWeight: 700, color: dueLabel[1] } }, dueLabel[0]),
+            !done && nextS ? h('div', { className: 'mono', style: { fontSize: 12, color: '#7a7663' } }, this.fmtPKR((late ? oldestLate : nextS).amount) + (st.lateFees > 0 ? ' + ' + this.fmtPKR(st.lateFees) + ' fee' : '')) : null,
+          ),
+          h('div', { className: 'pr-rem' },
+            h('div', { className: 'mono', style: { fontSize: 16, fontWeight: 700, color: late ? '#a4362b' : '#1a2b1f' } }, this.fmtPKR(st.remaining)),
+            h('div', { style: { fontSize: 11, color: '#7a7663', fontWeight: 600 } }, 'remaining'),
+          ),
+          h('div', { className: 'pr-act', style: { display: 'flex', gap: 6, justifyContent: 'flex-end', alignItems: 'center' } },
+            !done && nextS && c && c.phone ? h('a', { href: this.waPlanLink(c, p, pl, nextS), target: '_blank', rel: 'noopener', 'aria-label': 'WhatsApp reminder', title: 'Send reminder via WhatsApp', onClick: e => e.stopPropagation(), style: { width: 38, height: 38, borderRadius: 10, background: '#dcfce7', color: '#15803d', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' } }, icon('whatsapp', 17)) : null,
+            !done && nextS ? h('button', { onClick: e => { e.stopPropagation(); this.openPayment(pl.id, (late ? oldestLate : nextS).n); }, style: { height: 38, padding: '0 14px', borderRadius: 10, background: '#0f6b4b', color: '#ffffff', fontWeight: 700, fontSize: 13 } }, 'Collect') : null,
+            h('button', { 'aria-label': isOpen ? 'Hide plan details' : 'Show plan details', 'aria-expanded': isOpen, title: isOpen ? 'Hide details' : 'Details, schedule & actions', onClick: e => { e.stopPropagation(); toggle(pl.id); }, style: { width: 38, height: 38, borderRadius: 10, border: '1px solid #ece8dc', background: isOpen ? '#f4f1e6' : '#ffffff', color: '#3a4a3f', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' } }, icon('chevronDown', 18, { style: { transform: isOpen ? 'rotate(180deg)' : 'none', transition: 'transform .15s' } })),
+          ),
         ),
-        h('button', { onClick: () => this.go('newplan'), style: { background: '#0f6b4b', color: 'white', padding: '10px 16px', borderRadius: 10, fontWeight: 600, fontSize: 13 } }, '＋ New Plan'),
+        isOpen ? h('div', { style: { padding: '0 18px 16px', background: '#fdfcf8' } }, h('div', { style: { paddingTop: 14 } }, this.renderPlanCard(pl))) : null,
+      );
+    };
+
+    return h('div', { className: 'screen', style: { display: 'flex', flexDirection: 'column', gap: 14 } },
+      h('div', { className: 'filter-bar', style: { background: '#ffffff', border: '1px solid #ece8dc', borderRadius: 16, padding: 12, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 } },
+        h('div', { className: 'seg', role: 'group', 'aria-label': 'Status', style: { display: 'flex', background: '#f4f1e6', borderRadius: 12, padding: 4, gap: 2 } },
+          statuses.map(([k, l, n]) => h('button', { key: k, onClick: () => this.setState({ planFilter: k }), 'aria-pressed': filter === k, style: { height: 36, padding: '0 13px', borderRadius: 9, fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap', background: filter === k ? '#1a2b1f' : 'transparent', color: filter === k ? '#ffffff' : (k === 'overdue' && n > 0 ? '#a4362b' : '#3a4a3f') } }, l + ' ', h('span', { className: 'mono', style: { fontSize: 11.5, opacity: 0.8 } }, n))),
+        ),
+        h('div', { className: 'fdiv', style: { width: 1, height: 28, background: '#ece8dc' } }),
+        selWrap(period !== 'all', 'calendar', 'Period',
+          h('select', { 'aria-label': 'Period', value: period, onChange: e => this.setState({ planPeriod: e.target.value, planLimit: 30 }), style: selStyle }, ...periods.map(([k, l]) => h('option', { key: k, value: k }, l)))),
+        period === 'custom' ? dateInput(from, 'planFrom', 'From') : null,
+        period === 'custom' ? dateInput(to, 'planTo', 'To') : null,
+        selWrap(!!category, 'tag', 'Category',
+          h('select', { 'aria-label': 'Category', value: category, onChange: e => this.setState({ planCategory: e.target.value, planLimit: 30 }), style: selStyle },
+            h('option', { value: '' }, 'All categories'), ...catOpts.map(c => h('option', { key: c, value: c }, c + ' · ' + (catCount[c] || 0))))),
+        selWrap(sort !== 'newest', 'sort', 'Sort',
+          h('select', { 'aria-label': 'Sort', value: sort, onChange: e => this.setState({ planSort: e.target.value }), style: selStyle }, ...sorts.map(([k, l]) => h('option', { key: k, value: k }, l)))),
+        filtered ? h('button', { onClick: () => this.setState({ planPeriod: 'all', planCategory: '', planSort: 'newest', planFilter: 'all', planFrom: '', planTo: '', planLimit: 30 }), style: { height: 36, padding: '0 10px', borderRadius: 10, color: '#7a7663', fontWeight: 700, fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 5 } }, icon('x', 14), 'Clear') : null,
       ),
-      h('div', { style: { display: 'flex', flexDirection: 'column', gap: 14 } }, plans.map(pl => this.renderPlanCard(pl))),
+      h('div', { className: 'sum-grid' },
+        sumCard('Plans · ' + periodLabel, String(plans.length)),
+        sumCard('Sale value', this.fmtPKR(sum.total)),
+        sumCard('Collected', this.fmtPKR(sum.paid), '#0f6b4b'),
+        sumCard('Still to collect', this.fmtPKR(sum.rem)),
+      ),
+      h('section', { 'aria-label': 'Plans', style: { background: '#ffffff', border: '1px solid #ece8dc', borderRadius: 16, overflow: 'hidden' } },
+        h('div', { className: 'plan-head', style: { padding: '11px 18px', fontSize: 11.5, fontWeight: 700, color: '#7a7663', letterSpacing: '0.05em', textTransform: 'uppercase' } },
+          h('span', { className: 'pr-who' }, 'Customer & item'), h('span', { className: 'pr-prog' }, 'Progress'), h('span', { className: 'pr-next' }, 'Next due'), h('span', { className: 'pr-rem' }, 'Remaining'), h('span', { className: 'pr-act', style: { width: 1 } }),
+        ),
+        plans.length === 0
+          ? h('div', { style: { padding: '40px 20px', textAlign: 'center', color: '#7a7663', fontSize: 14, borderTop: '1px solid #f2eee2' } },
+              h('div', { style: { fontWeight: 700, color: '#1a2b1f', marginBottom: 4 } }, allActive.length ? 'No plans match these filters' : 'No plans yet'),
+              allActive.length ? 'Try another period or category, or clear the filters.' : 'Create the first installment plan to see it here.')
+          : shown.map(row),
+        plans.length > shown.length
+          ? h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '12px 18px', borderTop: '1px solid #f2eee2', fontSize: 13, color: '#7a7663', fontWeight: 600 } },
+              h('span', null, 'Showing ' + shown.length + ' of ' + plans.length),
+              h('button', { onClick: () => this.setState({ planLimit: limit + 30 }), style: { height: 40, padding: '0 16px', borderRadius: 10, border: '1px solid #ece8dc', background: '#ffffff', color: '#1a2b1f', fontWeight: 700, fontSize: 13 } }, 'Show 30 more'))
+          : null,
+      ),
     );
   }
 
@@ -8375,41 +8525,49 @@ export default class App extends React.Component {
     const t = titles[route === 'staff' ? 'audit' : route] || titles.dashboard;
     const overdueCount = plans.reduce((a, pl) => a + this.planStats(pl).overdue.length, 0);
 
-    const navBase = { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 8, fontSize: 13.5, fontWeight: 500, color: '#3a4a3f', width: '100%', borderLeft: '3px solid transparent' };
-    const navActive = { ...navBase, background: '#eaf5ee', color: '#0f6b4b', fontWeight: 700, borderLeft: '3px solid #0f6b4b' };
     const isOnCustomer = route === 'customer' || route === 'customers';
 
+    // Every module, grouped. The desktop sidebar and the phone "More" sheet both
+    // draw from this list, so a module added here shows up in both.
     const navItems = [
-      { group: 'Installments', key: 'dashboard', label: 'Dashboard', icon: '🏠', go: () => this.go('dashboard') },
-      { key: 'customers', label: 'Customers',  icon: '👥', go: () => this.go('customers') },
-      { key: 'plans',     label: 'Plans',      icon: '📋', go: () => this.go('plans') },
-      { key: 'products',  label: 'Products',   icon: '📦', go: () => this.go('products') },
-      { key: 'insights',  label: 'Insights',   icon: '🎯', go: () => this.go('insights') },
-      { key: 'reports',   label: 'Reports',    icon: '📊', go: () => this.go('reports') },
-      { key: 'reminders', label: 'Reminders',  icon: '🔔', go: () => this.go('reminders'), badge: overdueCount > 0 ? String(overdueCount) : null },
-      { group: 'Money', key: 'ledger',    label: 'Ledger',     icon: '📒', go: () => this.go('ledger') },
-      { key: 'daybook',   label: 'Daily Book', icon: '📅', go: () => this.go('daybook') },
-      { key: 'pnl',       label: 'P&L',        icon: '📈', go: () => this.go('pnl') },
-      { key: 'accounts',  label: 'Accounts',   icon: '💰', go: () => this.go('accounts') },
-      { key: 'udharbook', label: 'Udhar Book', icon: '🤝', go: () => this.go('udharbook') },
-      { group: 'Shop', key: 'devices',   label: 'Device Lock', icon: '🔒', go: () => this.go('devices') },
-      { key: 'audit', label: 'Staff & Audit', icon: '👷', go: () => this.go('audit') },
-      { key: 'recovery', label: 'Recovery', icon: '🛵', go: () => this.go('recovery') },
-      { key: 'automation', label: 'WA Automation', icon: '🤖', go: () => this.go('automation') },
-      { key: 'stock', label: 'IMEI Stock', icon: '📲', go: () => this.go('stock') },
-      { key: 'settings',  label: 'Settings',   icon: '⚙️', go: () => this.go('settings') },
-    ].reduce((acc, x) => { acc.sec = x.group || acc.sec; if (this.canRoute(x.key)) acc.list.push({ ...x, sec: acc.sec }); return acc; }, { sec: '', list: [] }).list
-      .map((x, i, a) => ({ ...x, group: i === 0 || a[i - 1].sec !== x.sec ? x.sec : undefined, active: route === x.key || (x.key === 'customers' && isOnCustomer) || (x.key === 'audit' && route === 'staff') }));
+      { group: 'Installments', key: 'dashboard', label: 'Dashboard' },
+      { key: 'customers', label: 'Customers' },
+      { key: 'plans', label: 'Plans' },
+      { key: 'products', label: 'Products' },
+      { key: 'insights', label: 'Insights' },
+      { key: 'reports', label: 'Reports' },
+      { key: 'reminders', label: 'Reminders', badge: overdueCount > 0 ? String(overdueCount) : null },
+      { group: 'Money', key: 'ledger', label: 'Ledger' },
+      { key: 'daybook', label: 'Daily Book' },
+      { key: 'pnl', label: 'Profit & Loss' },
+      { key: 'accounts', label: 'Accounts' },
+      { key: 'udharbook', label: 'Udhar Book' },
+      { group: 'Shop', key: 'devices', label: 'Device Lock' },
+      { key: 'audit', label: 'Staff & Audit' },
+      { key: 'recovery', label: 'Recovery' },
+      { key: 'automation', label: 'WA Automation' },
+      { key: 'stock', label: 'IMEI Stock' },
+      { key: 'settings', label: 'Settings' },
+    ].map(x => ({ ...x, icon: x.key, go: () => this.go(x.key) }))
+      .reduce((acc, x) => { acc.sec = x.group || acc.sec; if (this.canRoute(x.key)) acc.list.push({ ...x, sec: acc.sec }); return acc; }, { sec: '', list: [] }).list
+      .map((x, i, a) => ({ ...x, group: i === 0 || a[i - 1].sec !== x.sec ? x.sec : undefined, active: route === x.key || (x.key === 'customers' && isOnCustomer) || (x.key === 'audit' && route === 'staff') || (x.key === 'plans' && (route === 'newplan' || route === 'record')) }));
+    const navGroups = navItems.reduce((acc, x) => { if (x.group) acc.push({ name: x.group, items: [] }); acc[acc.length - 1].items.push(x); return acc; }, []);
 
-    const mobileNavBase = { flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, padding: '8px 4px', borderRadius: 10, color: '#7a7663' };
-    const mobileNavActive = { ...mobileNavBase, color: '#0f6b4b', background: '#eaf5ee' };
     const mobileNav = [
-      { key: 'dashboard', label: 'Home',      icon: '🏠', go: () => this.go('dashboard') },
-      { key: 'customers', label: 'Customers', icon: '👥', go: () => this.go('customers') },
-      { key: 'newplan',   label: 'New',       icon: '＋', go: () => this.go('newplan') },
-      { key: 'plans',     label: 'Plans',     icon: '📋', go: () => this.go('plans') },
-      { key: 'menu',      label: 'Menu',      icon: '☰',  go: () => this.setState({ menuOpen: true }) },
-    ].filter(x => x.key === 'menu' || this.canUse(moduleOfRoute(x.key))).map(x => ({ ...x, active: route === x.key || (x.key === 'customers' && isOnCustomer) }));
+      { key: 'dashboard', label: 'Home' },
+      { key: 'plans', label: 'Plans' },
+      { key: 'newplan', label: 'New', primary: true },
+      { key: 'customers', label: 'Customers' },
+      { key: 'menu', label: 'More' },
+    ].filter(x => x.key === 'menu' || this.canUse(moduleOfRoute(x.key)))
+      .map(x => ({ ...x, go: x.key === 'menu' ? () => this.setState({ menuOpen: true }) : () => this.go(x.key), active: x.key === 'menu' ? !!this.state.menuOpen : (route === x.key || (x.key === 'customers' && isOnCustomer) || (x.key === 'plans' && route === 'record')) }));
+    const initials = (this.state.settings.ownerName || 'O').split(' ').map(w => w[0]).slice(0, 2).join('').toUpperCase();
+    const onSearch = e => {
+      const q = e.target.value;
+      const upd = { searchQuery: q };
+      if (q && !['customers', 'products', 'plans'].includes(this.state.route)) upd.route = 'customers';
+      this.setState(upd);
+    };
 
     if (route === 'udharbook' && this.canUse('udharbook')) {
       const udharTab = this.state.udharTab || 'parties';
@@ -8555,7 +8713,7 @@ export default class App extends React.Component {
     }
 
     return (
-      <div className={this.state.darkMode ? 'app dark' : 'app'} style={{ minHeight: '100vh', display: 'flex', background: '#f7f5ef', paddingTop: this._isDemo ? 28 : 0 }}>
+      <div className={this.state.darkMode ? 'app dark' : 'app'} style={{ minHeight: '100vh', display: 'flex', background: '#ffffff', paddingTop: this._isDemo ? 28 : 0 }}>
         <Head>
           <title>Aqsat — Installment Manager</title>
           <meta name="description" content="Installment management for electronics & appliance shops" />
@@ -8566,78 +8724,70 @@ export default class App extends React.Component {
         </div>}
 
         {/* Sidebar desktop */}
-        <aside className="desktop-only" style={{ width: 232, flexShrink: 0, background: '#ffffff', borderRight: '1px solid #ece8dc', padding: '20px 12px', display: 'flex', flexDirection: 'column', gap: 1, position: 'sticky', top: this._isDemo ? 28 : 0, height: this._isDemo ? 'calc(100vh - 28px)' : '100vh', overflowY: 'auto' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '4px 10px 18px' }}>
-            <div style={{ width: 36, height: 36, borderRadius: 10, background: '#0f6b4b', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><img src="/logo-mark-white.svg" alt="Aqsat" style={{ width: '100%', height: '100%', padding: 5, boxSizing: 'border-box' }} /></div>
-            <div>
-              <div style={{ fontWeight: 800, fontSize: 16, letterSpacing: '-0.01em' }}>Aqsat</div>
-              <div style={{ fontSize: 11, color: '#7a7663', marginTop: -2 }}>Installment Manager</div>
+        <aside className="desktop-only app-sidebar" style={{ width: 248, flexShrink: 0, background: '#10261b', color: '#c4d6cb', padding: '18px 12px 12px', display: 'flex', flexDirection: 'column', position: 'sticky', top: this._isDemo ? 28 : 0, height: this._isDemo ? 'calc(100vh - 28px)' : '100vh', overflowY: 'auto' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '2px 8px 10px' }}>
+            <div style={{ width: 38, height: 38, borderRadius: 11, background: '#1f8a5f', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><img src="/logo-mark-white.svg" alt="Aqsat" style={{ width: '100%', height: '100%', padding: 6, boxSizing: 'border-box' }} /></div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontWeight: 800, fontSize: 16, color: '#ffffff', letterSpacing: '-0.01em' }}>Aqsat</div>
+              <div style={{ fontSize: 11.5, color: '#9fb8a9', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{this.state.settings.businessName || 'Installment Manager'}</div>
             </div>
           </div>
           {navItems.map(item => (
             <React.Fragment key={item.key}>
-              {item.group && <div style={{ fontSize: 10.5, fontWeight: 700, color: '#a09a86', textTransform: 'uppercase', letterSpacing: '0.08em', padding: item.group === 'Installments' ? '0 13px 6px' : '16px 13px 6px' }}>{item.group}</div>}
-              <button className="nav-item" onClick={item.go} style={item.active ? navActive : navBase}>
-                <span style={{ width: 18, display: 'inline-flex', justifyContent: 'center', fontSize: 14 }}>{item.icon}</span>
-                <span style={{ flex: 1, textAlign: 'left' }}>{item.label}</span>
-                {item.badge && <span style={{ background: '#fce8b7', color: '#7a5100', fontSize: 11, fontWeight: 700, padding: '1px 7px', borderRadius: 10 }}>{item.badge}</span>}
+              {item.group && <div className="nav-group">{item.group}</div>}
+              <button className={'nav-dark' + (item.active ? ' on' : '')} onClick={item.go} aria-current={item.active ? 'page' : undefined}>
+                <Icon name={item.icon} size={18} />
+                <span style={{ flex: 1 }}>{item.label}</span>
+                {item.badge && <span style={{ background: '#e0a526', color: '#10261b', fontSize: 11, fontWeight: 800, padding: '1px 8px', borderRadius: 10 }}>{item.badge}</span>}
               </button>
             </React.Fragment>
           ))}
-          <div style={{ marginTop: 'auto', padding: '12px 10px', borderTop: '1px solid #ece8dc', display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{ width: 34, height: 34, borderRadius: '50%', background: '#e7dcc4', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, color: '#6b4a1a', flexShrink: 0 }}>{(this.state.settings.ownerName || 'O').split(' ').map(w => w[0]).slice(0,2).join('').toUpperCase()}</div>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontWeight: 600, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{this.state.settings.ownerName || 'Owner'}</div>
-              <div style={{ fontSize: 11, color: '#7a7663', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{this.state.settings.businessName || 'Aqsat'}</div>
+          <div style={{ marginTop: 'auto', paddingTop: 14 }}>
+            <div style={{ padding: '10px', borderRadius: 12, background: '#173224', display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div style={{ width: 34, height: 34, borderRadius: '50%', background: '#e8dfc4', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 12, color: '#10261b', flexShrink: 0 }}>{initials}</div>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: 13, color: '#ffffff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{this.state.settings.ownerName || 'Owner'}</div>
+                <div style={{ fontSize: 11.5, color: '#9fb8a9', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{this.state.settings.businessName || 'Aqsat'}</div>
+              </div>
             </div>
           </div>
         </aside>
 
         {/* Mobile topbar */}
-        <div className="mobile-only" style={{ position: 'fixed', top: this._isDemo ? 28 : 0, left: 0, right: 0, zIndex: 30, background: '#ffffff', borderBottom: '1px solid #ece8dc', padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 8 }}>
-          <div style={{ width: 30, height: 30, borderRadius: 8, background: '#0f6b4b', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><img src="/logo-mark-white.svg" alt="Aqsat" style={{ width: '100%', height: '100%', padding: 4, boxSizing: 'border-box' }} /></div>
-          <div style={{ flex: 1, background: '#f4f1e6', borderRadius: 10, padding: '6px 10px', display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ fontSize: 13 }}>🔍</span>
-            <input placeholder="Search…" value={this.state.searchQuery} onChange={e => {
-              const q = e.target.value;
-              const upd = { searchQuery: q };
-              if (q && !['customers', 'products', 'plans'].includes(this.state.route)) {
-                upd.route = 'customers';
-              }
-              this.setState(upd);
-            }} style={{ border: 'none', outline: 'none', background: 'transparent', fontSize: 13, flex: 1, minWidth: 0 }} />
-          </div>
-          {this.canUse('plans') && <button onClick={() => this.go('newplan')} style={{ width: 32, height: 32, borderRadius: 9, background: '#0f6b4b', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, fontWeight: 700, flexShrink: 0 }}>＋</button>}
+        <div className="mobile-only" style={{ position: 'fixed', top: this._isDemo ? 28 : 0, left: 0, right: 0, zIndex: 30, background: '#ffffff', borderBottom: '1px solid #ece8dc', padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ width: 34, height: 34, borderRadius: 10, background: '#0f6b4b', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><img src="/logo-mark-white.svg" alt="Aqsat" style={{ width: '100%', height: '100%', padding: 5, boxSizing: 'border-box' }} /></div>
+          <div style={{ fontSize: 15, fontWeight: 800, letterSpacing: '-0.01em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flexShrink: 1, maxWidth: '34%' }}>{t[0]}</div>
+          <label style={{ flex: 1, minWidth: 0, height: 40, background: '#f4f1e6', borderRadius: 11, padding: '0 10px', display: 'flex', alignItems: 'center', gap: 6, color: '#7a7663' }}>
+            <Icon name="search" size={16} />
+            <input aria-label="Search" placeholder="Search…" value={this.state.searchQuery} onChange={onSearch} style={{ border: 'none', outline: 'none', background: 'transparent', fontSize: 14, flex: 1, minWidth: 0, color: '#1a2b1f' }} />
+          </label>
+          {this.canUse('reminders') && <button aria-label="Reminders" onClick={() => this.go('reminders')} style={{ width: 40, height: 40, borderRadius: 11, background: '#f4f1e6', color: '#3a4a3f', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', flexShrink: 0 }}>
+            <Icon name="reminders" size={18} />
+            {overdueCount > 0 && <span style={{ position: 'absolute', top: 8, right: 9, width: 8, height: 8, background: '#d93b3b', borderRadius: '50%' }} />}
+          </button>}
         </div>
 
         {/* Main */}
-        <main style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', paddingBottom: 80 }}>
+        <main className="app-main" style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
           {/* Desktop topbar */}
-          <div className="desktop-only" style={{ padding: '12px 28px', display: 'flex', alignItems: 'center', gap: 14, borderBottom: '1px solid #ece8dc', background: '#fdfcf8', position: 'sticky', top: this._isDemo ? 28 : 0, zIndex: 20 }}>
-            <div>
-              <div style={{ fontSize: 18, fontWeight: 800, letterSpacing: '-0.02em', display: 'flex', alignItems: 'baseline', gap: 8 }}>
+          <div className="desktop-only" style={{ padding: '14px 32px', display: 'flex', alignItems: 'center', gap: 14, borderBottom: '1px solid #ece8dc', background: '#ffffff', position: 'sticky', top: this._isDemo ? 28 : 0, zIndex: 20 }}>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-0.02em', display: 'flex', alignItems: 'baseline', gap: 8 }}>
                 {t[0]} <span className="ur" style={{ fontSize: 13, color: '#7a7663', fontWeight: 400 }}>{t[1]}</span>
               </div>
-              <div style={{ fontSize: 11, color: '#7a7663', marginTop: 1 }}>{t[2]}</div>
+              <div style={{ fontSize: 12, color: '#7a7663', marginTop: 1 }}>{t[2]}</div>
             </div>
             <div style={{ flex: 1, display: 'flex', justifyContent: 'center' }}>
-              <div style={{ width: 'min(420px,100%)', background: '#ffffff', border: '1px solid #ece8dc', borderRadius: 12, padding: '8px 12px', display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ color: '#a09a86' }}>🔍</span>
-                <input id="global-search-input" placeholder="Search customer, plan, product…" value={this.state.searchQuery} onChange={e => {
-                  const q = e.target.value;
-                  const upd = { searchQuery: q };
-                  if (q && !['customers', 'products', 'plans'].includes(this.state.route)) {
-                    upd.route = 'customers';
-                  }
-                  this.setState(upd);
-                }} style={{ border: 'none', outline: 'none', flex: 1, fontSize: 14, background: 'transparent' }} />
-                <span style={{ fontSize: 11, color: '#a09a86', background: '#f4f1e6', padding: '2px 6px', borderRadius: 5 }}>⌘K</span>
-              </div>
+              <label style={{ width: 'min(440px,100%)', height: 42, background: '#ffffff', border: '1px solid #ece8dc', borderRadius: 12, padding: '0 12px', display: 'flex', alignItems: 'center', gap: 8, color: '#7a7663' }}>
+                <Icon name="search" size={16} />
+                <input id="global-search-input" aria-label="Search" placeholder="Search customer, phone, voucher, IMEI…" value={this.state.searchQuery} onChange={onSearch} style={{ border: 'none', outline: 'none', flex: 1, fontSize: 14, background: 'transparent', color: '#1a2b1f' }} />
+                <span style={{ fontSize: 11, color: '#7a7663', background: '#f4f1e6', padding: '2px 6px', borderRadius: 5 }}>⌘K</span>
+              </label>
             </div>
-            {this.canUse('plans') && <button className="btn" onClick={() => this.go('newplan')} style={{ background: '#0f6b4b', color: 'white', padding: '10px 16px', borderRadius: 10, fontWeight: 700, fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>＋ New Plan</button>}
-            {this.canUse('reminders') && <button className="btn" title="Reminders" onClick={() => this.go('reminders')} style={{ width: 40, height: 40, borderRadius: 10, background: '#f4f1e6', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
-              🔔
-              {overdueCount > 0 && <span style={{ position: 'absolute', top: 6, right: 8, width: 8, height: 8, background: '#d93b3b', borderRadius: '50%' }} />}
+            {this.canUse('plans') && <button className="btn" onClick={() => this.go('newplan')} style={{ background: '#0f6b4b', color: 'white', height: 42, padding: '0 16px', borderRadius: 11, fontWeight: 700, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 7 }}><Icon name="plus" size={16} stroke={2.5} />New Plan</button>}
+            {this.canUse('reminders') && <button className="btn" aria-label="Reminders" title="Reminders" onClick={() => this.go('reminders')} style={{ width: 42, height: 42, borderRadius: 11, background: '#f4f1e6', color: '#3a4a3f', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
+              <Icon name="reminders" size={18} />
+              {overdueCount > 0 && <span style={{ position: 'absolute', top: 9, right: 10, width: 8, height: 8, background: '#d93b3b', borderRadius: '50%' }} />}
             </button>}
           </div>
 
@@ -8671,11 +8821,16 @@ export default class App extends React.Component {
         </main>
 
         {/* Mobile bottom nav */}
-        <nav className="mobile-only" style={{ position: 'fixed', bottom: 0, left: 0, right: 0, background: '#ffffff', borderTop: '1px solid #ece8dc', padding: '8px 4px', display: 'flex', zIndex: 30 }}>
-          {mobileNav.map(item => (
-            <button key={item.key} onClick={item.go} style={item.active ? mobileNavActive : mobileNavBase}>
-              <span style={{ fontSize: 18 }}>{item.icon}</span>
-              <span style={{ fontSize: 10, fontWeight: 600 }}>{item.label}</span>
+        <nav className="mobile-only bottom-nav" aria-label="Main" style={{ position: 'fixed', bottom: 0, left: 0, right: 0, background: '#ffffff', borderTop: '1px solid #ece8dc', padding: '6px 6px calc(6px + env(safe-area-inset-bottom))', display: 'flex', alignItems: 'flex-end', zIndex: 30 }}>
+          {mobileNav.map(item => item.primary ? (
+            <div key={item.key} style={{ flex: 1, display: 'flex', justifyContent: 'center' }}>
+              <button onClick={item.go} aria-label="New plan" style={{ width: 56, height: 56, marginTop: -26, borderRadius: 18, background: '#0f6b4b', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 8px 20px rgba(15,107,75,0.35)', border: '4px solid #ffffff' }}><Icon name="plus" size={24} stroke={2.5} /></button>
+            </div>
+          ) : (
+            <button key={item.key} onClick={item.go} aria-current={item.active ? 'page' : undefined} style={{ flex: 1, minHeight: 50, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, borderRadius: 12, color: item.active ? '#0f6b4b' : '#7a7663', position: 'relative' }}>
+              <Icon name={item.key === 'menu' ? 'menu' : item.key} size={21} stroke={item.active ? 2.3 : 2} />
+              <span style={{ fontSize: 11, fontWeight: item.active ? 800 : 600 }}>{item.label}</span>
+              {item.key === 'menu' && overdueCount > 0 && <span style={{ position: 'absolute', top: 4, right: '28%', width: 8, height: 8, background: '#d93b3b', borderRadius: '50%' }} />}
             </button>
           ))}
         </nav>
@@ -8693,38 +8848,37 @@ export default class App extends React.Component {
         {this.state.staffConfirm && this.renderStaffConfirm()}
         {this.state.udharStatementModal && this.renderUdharStatementModal()}
 
-        {/* Mobile hamburger menu drawer */}
+        {/* Mobile "More" sheet: every module, grouped like the sidebar */}
         {this.state.menuOpen && (
-          <div onClick={() => this.setState({ menuOpen: false })} className="mobile-only" style={{ position: 'fixed', inset: 0, background: 'rgba(26,43,31,0.5)', zIndex: 50, display: 'flex', alignItems: 'flex-end' }}>
-            <div onClick={e => e.stopPropagation()} style={{ background: '#ffffff', borderRadius: '20px 20px 0 0', padding: '20px 16px 36px', width: '100%', animation: 'slideIn .2s ease' }}>
-              <div style={{ width: 36, height: 4, borderRadius: 2, background: '#d9d5c7', margin: '0 auto 20px' }} />
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 16, maxHeight: '62vh', overflowY: 'auto' }}>
-                {[
-                  { icon: '🎯', label: 'Insights',  go: 'insights' },
-                  { icon: '📊', label: 'Reports',   go: 'reports' },
-                  { icon: '🔔', label: 'Reminders', go: 'reminders', badge: overdueCount > 0 ? overdueCount : null },
-                  { icon: '📦', label: 'Products',  go: 'products' },
-                  { icon: '📒', label: 'Ledger',    go: 'ledger' },
-                  { icon: '📅', label: 'Daily Book', go: 'daybook' },
-                  { icon: '📈', label: 'P&L',       go: 'pnl' },
-                  { icon: '💰', label: 'Accounts',  go: 'accounts' },
-                  { icon: '🤝', label: 'Udhar Book', go: 'udharbook' },
-                  { icon: '🔒', label: 'Device Lock', go: 'devices' },
-                  { icon: '👷', label: 'Staff & Audit', go: 'audit' },
-                  { icon: '🛵', label: 'Recovery', go: 'recovery' },
-                  { icon: '🤖', label: 'WA Automation', go: 'automation' },
-                  { icon: '📲', label: 'IMEI Stock', go: 'stock' },
-                  { icon: '⚙️', label: 'Settings',  go: 'settings' },
-                ].filter(item => this.canRoute(item.go)).map(item => (
-                  <button key={item.go} onClick={() => { if (item.ext) { window.location.href = item.ext; return; } this.go(item.go); this.setState({ menuOpen: false }); }} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 14px', borderRadius: 12, background: this.state.route === item.go ? '#eaf5ee' : '#f7f5ef', color: this.state.route === item.go ? '#0f6b4b' : undefined, border: '1px solid #ece8dc', fontWeight: 600, fontSize: 14, position: 'relative', textAlign: 'left' }}>
-                    <span style={{ fontSize: 18 }}>{item.icon}</span>
-                    {item.label}
-                    {item.badge && <span style={{ position: 'absolute', top: 8, right: 8, background: '#fce8b7', color: '#7a5100', fontSize: 10, fontWeight: 700, padding: '2px 6px', borderRadius: 10 }}>{item.badge}</span>}
-                  </button>
+          <div onClick={() => this.setState({ menuOpen: false })} className="mobile-only" style={{ position: 'fixed', inset: 0, background: 'rgba(16,38,27,0.55)', zIndex: 50, display: 'flex', alignItems: 'flex-end' }}>
+            <div onClick={e => e.stopPropagation()} role="dialog" aria-label="All modules" style={{ background: '#ffffff', borderRadius: '22px 22px 0 0', padding: '10px 16px calc(18px + env(safe-area-inset-bottom))', width: '100%', maxHeight: '88vh', display: 'flex', flexDirection: 'column', animation: 'slideIn .2s ease' }}>
+              <div style={{ width: 40, height: 4, borderRadius: 2, background: '#d9d5c7', margin: '0 auto 10px' }} />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, paddingBottom: 10 }}>
+                <div style={{ width: 38, height: 38, borderRadius: '50%', background: '#e8dfc4', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 13, color: '#10261b', flexShrink: 0 }}>{initials}</div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 800, fontSize: 15 }}>{this.state.settings.ownerName || 'Owner'}</div>
+                  <div style={{ fontSize: 12, color: '#7a7663' }}>{this.state.settings.businessName || 'Aqsat'}</div>
+                </div>
+                <button aria-label="Close" onClick={() => this.setState({ menuOpen: false })} style={{ width: 40, height: 40, borderRadius: 12, background: '#f4f1e6', color: '#3a4a3f', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="x" size={18} /></button>
+              </div>
+              <div style={{ overflowY: 'auto', flex: 1, paddingBottom: 6 }}>
+                {navGroups.map(g => (
+                  <div key={g.name} style={{ marginTop: 8 }}>
+                    <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#7a7663', padding: '6px 2px 8px' }}>{g.name}</div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 8 }}>
+                      {g.items.map(item => (
+                        <button key={item.key} onClick={() => { item.go(); this.setState({ menuOpen: false }); }} style={{ minHeight: 78, padding: '10px 6px', borderRadius: 14, background: item.active ? '#eaf5ee' : '#fdfcf8', border: '1px solid ' + (item.active ? '#0f6b4b' : '#ece8dc'), color: item.active ? '#0f6b4b' : '#1a2b1f', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 7, position: 'relative', fontSize: 12.5, fontWeight: 700, textAlign: 'center', lineHeight: 1.2 }}>
+                          <span style={{ width: 34, height: 34, borderRadius: 10, background: item.active ? '#0f6b4b' : '#f4f1e6', color: item.active ? '#ffffff' : '#0f6b4b', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name={item.icon} size={18} /></span>
+                          {item.label}
+                          {item.badge && <span style={{ position: 'absolute', top: 6, right: 6, background: '#fce8b7', color: '#7a5100', fontSize: 10, fontWeight: 800, padding: '1px 6px', borderRadius: 10 }}>{item.badge}</span>}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 ))}
               </div>
-              <button onClick={() => { this.openAddProduct(); this.setState({ menuOpen: false }); }} style={{ width: '100%', padding: '14px', borderRadius: 14, background: '#0f6b4b', color: 'white', fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-                ＋ Add Product
+              <button onClick={() => { this.openAddProduct(); this.setState({ menuOpen: false }); }} style={{ marginTop: 10, width: '100%', height: 50, borderRadius: 14, background: '#0f6b4b', color: 'white', fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, flexShrink: 0 }}>
+                <Icon name="plus" size={18} stroke={2.5} />Add Product
               </button>
             </div>
           </div>
