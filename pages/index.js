@@ -3133,20 +3133,8 @@ export default class App extends React.Component {
       );
     })() : null;
 
-    // ── This month: installments falling due this calendar month ──
-    const curMonthKey = this.todayStr().slice(0, 7);
-    let mExpected = 0, mCollected = 0, mLate = 0, mCount = 0, mPaidCount = 0;
-    plans.forEach(pl => pl.schedule.forEach(s => {
-      if (!(s.dueDate || '').startsWith(curMonthKey)) return;
-      mExpected += s.amount; mCount++;
-      if (s.paid) { mCollected += this._cashPaid(s); mPaidCount++; }
-      else if (this.dayDiff(s.dueDate) < 0) mLate += s.amount;
-    }));
-    const mBase = Math.max(mExpected, mCollected + mLate, 1);
-    const mPct = mExpected > 0 ? Math.round(mCollected / mExpected * 100) : 0;
     const todayBase = totalReceivedToday + cashToday;
     const totalLateFees = plans.reduce((a, p) => a + this.planStats(p).lateFees, 0);
-    const monthName = new Date().toLocaleDateString('en-PK', { month: 'long' });
 
     const avatar = (c, tone) => h('div', { style: { width: 40, height: 40, borderRadius: 12, background: (c && c.color) || (tone === 'red' ? '#fdecea' : '#eaf5ee'), display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 13, color: '#3a2f1a', flexShrink: 0 } }, (c && c.avatar) || '?');
     const waBtn = (href) => h('a', { href, target: '_blank', rel: 'noopener', 'aria-label': 'Send WhatsApp reminder', title: 'Send reminder via WhatsApp', onClick: e => e.stopPropagation(), style: { width: 36, height: 36, borderRadius: 10, background: '#dcfce7', color: '#15803d', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } }, icon('whatsapp', 17));
@@ -3179,73 +3167,10 @@ export default class App extends React.Component {
         ),
       ),
       h('div', { className: 'kpi-grid kpi-new', style: { display: 'grid', gap: 12 } },
-        kpiCard('Collect today', 'آج کی وصولی', this.fmtPKR(cashToday), dueTodayList.length + ' due · ' + this.fmtPKR(totalReceivedToday) + ' received', 'green', () => this.setState({ dashKpiModal: 'today', dashKpiTab: dueTodayList.length > 0 ? 'due' : 'received' }), { hero: true, pct: todayBase > 0 ? totalReceivedToday / todayBase : 0 }),
+        kpiCard('Cash Today', 'آج کی وصولی', this.fmtPKR(cashToday), dueTodayList.length + ' due · ' + this.fmtPKR(totalReceivedToday) + ' received', 'green', () => this.setState({ dashKpiModal: 'today', dashKpiTab: dueTodayList.length > 0 ? 'due' : 'received' }), { hero: true, pct: todayBase > 0 ? totalReceivedToday / todayBase : 0 }),
+        kpiCard('Upcoming (7d)', 'اگلے ۷ دن', this.fmtPKR(upcomingWeek), upcomingList.length + ' installments', 'amber', () => this.setState({ dashKpiModal: 'upcoming' })),
         kpiCard('Overdue', 'بقایا', this.fmtPKR(overdueTotal), overdueCount + ' late · +' + this.fmtPKR(totalLateFees) + ' fees', 'red', () => this.setState({ dashKpiModal: 'overdue' })),
-        kpiCard('Next 7 days', 'اگلے ۷ دن', this.fmtPKR(upcomingWeek), upcomingList.length + ' installments', 'amber', () => this.setState({ dashKpiModal: 'upcoming' })),
         kpiCard('Outstanding', 'باقی رقم', this.fmtPKR(totalOutstanding), plans.filter(p => p.status === 'active').length + ' active plans', 'neutral', () => this.setState({ dashKpiModal: 'outstanding' })),
-      ),
-      h('div', { className: 'dash-grid' },
-        panel('Due today', 'آج کی اقساط', linkBtn('View all', () => this.setState({ dashKpiModal: 'today', dashKpiTab: 'due' })),
-          dueTodayList.length === 0 ? empty('No collections due today.')
-            : scroll(dueTodayList.map((row, i) => h('div', { key: i, className: 'list-row' },
-              avatar(row.c),
-              nameCol(row.c ? row.c.name : '—', (row.p ? row.p.name : '') + ' · #' + row.s.n + ' of ' + row.pl.months),
-              h('span', { className: 'hide-sm', style: { fontSize: 11.5, fontWeight: 700, padding: '4px 10px', borderRadius: 20, background: '#fdf2d9', color: '#7a5100', flexShrink: 0 } }, 'Due today'),
-              h('div', { className: 'mono', style: { fontWeight: 700, fontSize: 14, flexShrink: 0, minWidth: 74, textAlign: 'right' } }, this.fmtPKR(row.s.amount)),
-              row.c && row.c.phone ? waBtn(this.waPlanLink(row.c, row.p, row.pl, row.s)) : null,
-              h('button', { onClick: () => this.openPayment(row.pl.id, row.s.n), style: { height: 36, padding: '0 14px', borderRadius: 10, background: '#0f6b4b', color: '#ffffff', fontWeight: 700, fontSize: 13, flexShrink: 0 } }, 'Collect'),
-            )), 460),
-        ),
-        h('div', { style: { display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 } },
-          panel(monthName + ' so far', null, h('span', { style: { fontSize: 12.5, fontWeight: 700, color: '#0f6b4b' } }, mPct + '% collected'),
-            h('div', { style: { padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 14 } },
-              h('div', { style: { height: 12, borderRadius: 12, background: '#f2eee2', display: 'flex', overflow: 'hidden' } },
-                h('div', { style: { width: (mCollected / mBase * 100) + '%', background: '#0f6b4b' } }),
-                h('div', { style: { width: (mLate / mBase * 100) + '%', background: '#d14b3f' } }),
-              ),
-              h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 8 } },
-                [['Collected', mCollected, '#0f6b4b', mPaidCount + ' of ' + mCount], ['Late', mLate, '#a4362b', 'past due date'], ['Expected', mExpected, '#1a2b1f', mCount + ' installments']].map(([lbl, v, col, sub]) =>
-                  h('div', { key: lbl, style: { minWidth: 0 } },
-                    h('div', { style: { fontSize: 11.5, color: '#7a7663', fontWeight: 700 } }, lbl),
-                    h('div', { className: 'mono', style: { fontSize: 14, fontWeight: 700, color: col, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, this.fmtPKR(v)),
-                    h('div', { style: { fontSize: 11, color: '#7a7663' } }, sub),
-                  )),
-              ),
-            ),
-          ),
-          panel('Overdue', 'بقایا اقساط', this.canUse('reminders') && linkBtn('Remind', () => this.go('reminders'), '#a4362b'),
-            overdueList.length === 0 ? empty('All caught up.')
-              : scroll(overdueList.map((row, i) => h('div', { key: i, className: 'list-row' },
-                avatar(row.c, 'red'),
-                nameCol(row.c ? row.c.name : '—', Math.abs(row.diff) + ' days late · ' + (row.p ? row.p.name : ''), '#a4362b'),
-                h('div', { className: 'mono', style: { fontWeight: 700, fontSize: 13.5, color: '#a4362b', flexShrink: 0 } }, this.fmtPKR(row.s.amount)),
-                row.c && row.c.phone ? waBtn(this.waPlanLink(row.c, row.p, row.pl, row.s)) : null,
-                h('button', { 'aria-label': 'Collect from ' + (row.c ? row.c.name : ''), title: 'Collect', onClick: () => this.openPayment(row.pl.id, row.s.n), style: { width: 36, height: 36, borderRadius: 10, background: '#fdecea', color: '#a4362b', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } }, icon('cash', 17)),
-              )), 360),
-          ),
-        ),
-      ),
-      h('div', { className: 'dash-pair' },
-        panel('Upcoming this week', 'اس ہفتے', upcomingList.length ? linkBtn('All', () => this.setState({ dashKpiModal: 'upcoming' })) : null,
-          upcomingList.length === 0 ? empty('Nothing due in the next 7 days.')
-            : scroll(upcomingList.map((row, i) => h('div', { key: i, className: 'list-row' },
-              h('div', { style: { width: 40, height: 40, borderRadius: 12, background: '#fdf2d9', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } },
-                h('div', { style: { fontSize: 14, fontWeight: 800, color: '#a26a10', lineHeight: 1 } }, new Date(row.s.dueDate).getDate()),
-                h('div', { style: { fontSize: 9, color: '#a26a10', textTransform: 'uppercase', fontWeight: 700 } }, new Date(row.s.dueDate).toLocaleDateString('en', { month: 'short' })),
-              ),
-              nameCol(row.c ? row.c.name : '—', (row.diff === 1 ? 'Tomorrow' : 'In ' + row.diff + ' days') + ' · ' + (row.p ? row.p.name : '')),
-              h('div', { className: 'mono', style: { fontWeight: 700, fontSize: 13.5, flexShrink: 0 } }, this.fmtPKR(row.s.amount)),
-              row.c && row.c.phone ? waBtn(this.waPlanLink(row.c, row.p, row.pl, row.s)) : null,
-            )), 380),
-        ),
-        panel('Recent payments', 'حالیہ ادائیگیاں', recentPayments.length ? h('span', { style: { fontSize: 12, color: '#7a7663', fontWeight: 600 } }, 'Last 14 days') : null,
-          recentPayments.length === 0 ? empty('No payments in the last 14 days.')
-            : scroll(recentPayments.map((row, i) => h('div', { key: i, className: 'list-row' },
-              h('div', { style: { width: 32, height: 32, borderRadius: '50%', background: '#eaf5ee', color: '#0f6b4b', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } }, icon('check', 16, { stroke: 2.5 })),
-              nameCol(row.c ? row.c.name : '—', (row.pDiff === 0 ? 'Today' : row.pDiff === 1 ? 'Yesterday' : row.pDiff + ' days ago') + ' · ' + (row.p ? row.p.name : '')),
-              h('div', { className: 'mono', style: { fontWeight: 700, fontSize: 13.5, color: '#0f6b4b', flexShrink: 0 } }, '+' + this.fmtPKR(row.s.amount)),
-            )), 380),
-        ),
       ),
       (() => {
         const udpiList = this.activeUdpiEntries();
@@ -3364,7 +3289,52 @@ export default class App extends React.Component {
           ]),
         );
       })(),
+      h('div', { className: 'dash-pair' },
+        panel('Due today', 'آج کی اقساط', linkBtn('View all', () => this.setState({ dashKpiModal: 'today', dashKpiTab: 'due' })),
+          dueTodayList.length === 0 ? empty('No collections due today.')
+            : scroll(dueTodayList.map((row, i) => h('div', { key: i, className: 'list-row' },
+              avatar(row.c),
+              nameCol(row.c ? row.c.name : '—', (row.p ? row.p.name : '') + ' · #' + row.s.n + ' of ' + row.pl.months),
+              h('span', { className: 'hide-sm', style: { fontSize: 11.5, fontWeight: 700, padding: '4px 10px', borderRadius: 20, background: '#fdf2d9', color: '#7a5100', flexShrink: 0 } }, 'Due today'),
+              h('div', { className: 'mono', style: { fontWeight: 700, fontSize: 14, flexShrink: 0, minWidth: 74, textAlign: 'right' } }, this.fmtPKR(row.s.amount)),
+              row.c && row.c.phone ? waBtn(this.waPlanLink(row.c, row.p, row.pl, row.s)) : null,
+              h('button', { onClick: () => this.openPayment(row.pl.id, row.s.n), style: { height: 36, padding: '0 14px', borderRadius: 10, background: '#0f6b4b', color: '#ffffff', fontWeight: 700, fontSize: 13, flexShrink: 0 } }, 'Collect'),
+            )), 460),
+        ),
+        panel('Overdue', 'بقایا اقساط', this.canUse('reminders') && linkBtn('Remind', () => this.go('reminders'), '#a4362b'),
+          overdueList.length === 0 ? empty('All caught up.')
+            : scroll(overdueList.map((row, i) => h('div', { key: i, className: 'list-row' },
+              avatar(row.c, 'red'),
+              nameCol(row.c ? row.c.name : '—', Math.abs(row.diff) + ' days late · ' + (row.p ? row.p.name : ''), '#a4362b'),
+              h('div', { className: 'mono', style: { fontWeight: 700, fontSize: 13.5, color: '#a4362b', flexShrink: 0 } }, this.fmtPKR(row.s.amount)),
+              row.c && row.c.phone ? waBtn(this.waPlanLink(row.c, row.p, row.pl, row.s)) : null,
+              h('button', { 'aria-label': 'Collect from ' + (row.c ? row.c.name : ''), title: 'Collect', onClick: () => this.openPayment(row.pl.id, row.s.n), style: { width: 36, height: 36, borderRadius: 10, background: '#fdecea', color: '#a4362b', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } }, icon('cash', 17)),
+            )), 360),
+        ),
+      ),
       this.canUse('devices') && h('div', null, this.renderLockCompare()),
+      h('div', { className: 'dash-pair' },
+        panel('Upcoming this week', 'اس ہفتے', upcomingList.length ? linkBtn('All', () => this.setState({ dashKpiModal: 'upcoming' })) : null,
+          upcomingList.length === 0 ? empty('Nothing due in the next 7 days.')
+            : scroll(upcomingList.map((row, i) => h('div', { key: i, className: 'list-row' },
+              h('div', { style: { width: 40, height: 40, borderRadius: 12, background: '#fdf2d9', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } },
+                h('div', { style: { fontSize: 14, fontWeight: 800, color: '#a26a10', lineHeight: 1 } }, new Date(row.s.dueDate).getDate()),
+                h('div', { style: { fontSize: 9, color: '#a26a10', textTransform: 'uppercase', fontWeight: 700 } }, new Date(row.s.dueDate).toLocaleDateString('en', { month: 'short' })),
+              ),
+              nameCol(row.c ? row.c.name : '—', (row.diff === 1 ? 'Tomorrow' : 'In ' + row.diff + ' days') + ' · ' + (row.p ? row.p.name : '')),
+              h('div', { className: 'mono', style: { fontWeight: 700, fontSize: 13.5, flexShrink: 0 } }, this.fmtPKR(row.s.amount)),
+              row.c && row.c.phone ? waBtn(this.waPlanLink(row.c, row.p, row.pl, row.s)) : null,
+            )), 380),
+        ),
+        panel('Recent payments', 'حالیہ ادائیگیاں', recentPayments.length ? h('span', { style: { fontSize: 12, color: '#7a7663', fontWeight: 600 } }, 'Last 14 days') : null,
+          recentPayments.length === 0 ? empty('No payments in the last 14 days.')
+            : scroll(recentPayments.map((row, i) => h('div', { key: i, className: 'list-row' },
+              h('div', { style: { width: 32, height: 32, borderRadius: '50%', background: '#eaf5ee', color: '#0f6b4b', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } }, icon('check', 16, { stroke: 2.5 })),
+              nameCol(row.c ? row.c.name : '—', (row.pDiff === 0 ? 'Today' : row.pDiff === 1 ? 'Yesterday' : row.pDiff + ' days ago') + ' · ' + (row.p ? row.p.name : '')),
+              h('div', { className: 'mono', style: { fontWeight: 700, fontSize: 13.5, color: '#0f6b4b', flexShrink: 0 } }, '+' + this.fmtPKR(row.s.amount)),
+            )), 380),
+        ),
+      ),
       (() => {
         const le = this.activeLedger().filter(x => !x.udpiRef && x.category !== 'Udhar' && x.category !== 'Udhar Return' && !this._isPlanLedgerEntry(x));
         const curMonth = this.todayStr().slice(0, 7);
