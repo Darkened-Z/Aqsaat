@@ -3725,8 +3725,10 @@ export default class App extends React.Component {
     const to = this.state.planTo || '';
     const range = period === 'custom' ? [from || '0000-01-01', to || '9999-12-31'] : this._planPeriodRange(period);
     const catOf = pl => { const p = prodOf(pl); return (p && p.category) || 'Other'; };
-    const madeOn = pl => this._planCreatedStr(pl);
-    const inScope = pl => (!range || (madeOn(pl) >= range[0] && madeOn(pl) <= range[1])) && (!category || catOf(pl) === category);
+    // Count a plan by the day it was made in the app, or by its start date.
+    const dateBy = this.state.planDateBy === 'start' ? 'start' : 'made';
+    const dateOf = pl => dateBy === 'start' ? (pl.startDate || '') : this._planCreatedStr(pl);
+    const inScope = pl => (!range || (dateOf(pl) >= range[0] && dateOf(pl) <= range[1])) && (!category || catOf(pl) === category);
     plans = plans.filter(inScope);
     const isLate = pl => statsOf(pl).overdue.length > 0;
     const scoped = plans;
@@ -3787,6 +3789,7 @@ export default class App extends React.Component {
                 h('span', { style: { fontSize: 10.5, fontWeight: 800, letterSpacing: '0.03em', padding: '2px 8px', borderRadius: 20, background: tag[1], color: tag[2] } }, tag[0].toUpperCase()),
               ),
               h('div', { style: { fontSize: 12.5, color: '#7a7663', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, (p ? p.name : 'Product') + (pl.voucherNo ? ' · ' : ''), pl.voucherNo ? h('span', { className: 'mono', style: { fontSize: 11.5 } }, pl.voucherNo) : null),
+              period !== 'all' && dateOf(pl) ? h('div', { style: { fontSize: 11.5, color: '#0f6b4b', fontWeight: 700, marginTop: 2 } }, (dateBy === 'start' ? 'Started ' : 'Made ') + (() => { const d = new Date(dateOf(pl) + 'T00:00:00'); return d.toLocaleDateString('en-PK', d.getFullYear() === new Date().getFullYear() ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' }); })()) : null,
             ),
           ),
           h('div', { className: 'pr-prog', style: { display: 'flex', flexDirection: 'column', gap: 6 } },
@@ -3825,6 +3828,8 @@ export default class App extends React.Component {
         h('div', { className: 'fdiv', style: { width: 1, height: 28, background: '#ece8dc' } }),
         selWrap(period !== 'all', 'calendar', 'Period',
           h('select', { 'aria-label': 'Period', value: period, onChange: e => this.setState({ planPeriod: e.target.value, planLimit: 30 }), style: selStyle }, ...periods.map(([k, l]) => h('option', { key: k, value: k }, l)))),
+        period !== 'all' ? h('div', { role: 'group', 'aria-label': 'Count plans by', className: 'fsel', style: { height: 42, display: 'flex', alignItems: 'center', gap: 2, padding: 3, borderRadius: 11, background: '#f4f1e6' } },
+          [['made', 'Made'], ['start', 'Started']].map(([k, l]) => h('button', { key: k, 'aria-pressed': dateBy === k, title: k === 'made' ? 'Plans created in this period' : 'Plans whose start date is in this period', onClick: () => this.setState({ planDateBy: k, planLimit: 30 }), style: { flex: 1, height: 36, padding: '0 12px', borderRadius: 9, fontSize: 12.5, fontWeight: 700, background: dateBy === k ? '#ffffff' : 'transparent', color: dateBy === k ? '#0f6b4b' : '#7a7663', boxShadow: dateBy === k ? '0 1px 2px rgba(26,43,31,0.12)' : 'none' } }, l))) : null,
         period === 'custom' ? dateInput(from, 'planFrom', 'From') : null,
         period === 'custom' ? dateInput(to, 'planTo', 'To') : null,
         selWrap(!!category, 'tag', 'Category',
@@ -3832,10 +3837,10 @@ export default class App extends React.Component {
             h('option', { value: '' }, 'All categories'), ...catOpts.map(c => h('option', { key: c, value: c }, c + ' · ' + (catCount[c] || 0))))),
         selWrap(sort !== 'newest', 'sort', 'Sort',
           h('select', { 'aria-label': 'Sort', value: sort, onChange: e => this.setState({ planSort: e.target.value }), style: selStyle }, ...sorts.map(([k, l]) => h('option', { key: k, value: k }, l)))),
-        filtered ? h('button', { onClick: () => this.setState({ planPeriod: 'all', planCategory: '', planSort: 'newest', planFilter: 'all', planFrom: '', planTo: '', planLimit: 30 }), style: { height: 36, padding: '0 10px', borderRadius: 10, color: '#7a7663', fontWeight: 700, fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 5 } }, icon('x', 14), 'Clear') : null,
+        filtered ? h('button', { onClick: () => this.setState({ planPeriod: 'all', planCategory: '', planSort: 'newest', planFilter: 'all', planFrom: '', planTo: '', planDateBy: 'made', planLimit: 30 }), style: { height: 36, padding: '0 10px', borderRadius: 10, color: '#7a7663', fontWeight: 700, fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 5 } }, icon('x', 14), 'Clear') : null,
       ),
       h('div', { className: 'sum-grid' },
-        sumCard('Plans · ' + periodLabel, String(plans.length)),
+        sumCard(period === 'all' ? 'Plans · All time' : (dateBy === 'start' ? 'Started · ' : 'Made · ') + periodLabel, String(plans.length)),
         sumCard('Sale value', this.fmtPKR(sum.total)),
         sumCard('Collected', this.fmtPKR(sum.paid), '#0f6b4b'),
         sumCard('Still to collect', this.fmtPKR(sum.rem)),
