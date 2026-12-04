@@ -3669,6 +3669,15 @@ export default class App extends React.Component {
     );
   }
 
+  // The day a plan was made in the app (its id is pl_ + creation time in base 36),
+  // so a backdated or edited start date doesn't move it to another month.
+  // Plans whose id doesn't hold a time fall back to their start date.
+  _planCreatedStr(pl) {
+    const ms = parseInt(String(pl.id || '').replace(/^pl_/, ''), 36);
+    if (isFinite(ms) && ms > 1577836800000 && ms < Date.now() + 86400000) return this._localDateStr(new Date(ms));
+    return pl.startDate || '';
+  }
+
   // [from, to] as local YYYY-MM-DD for a Plans period, or null for all time.
   _planPeriodRange(period) {
     const now = new Date();
@@ -3716,7 +3725,8 @@ export default class App extends React.Component {
     const to = this.state.planTo || '';
     const range = period === 'custom' ? [from || '0000-01-01', to || '9999-12-31'] : this._planPeriodRange(period);
     const catOf = pl => { const p = prodOf(pl); return (p && p.category) || 'Other'; };
-    const inScope = pl => (!range || ((pl.startDate || '') >= range[0] && (pl.startDate || '') <= range[1])) && (!category || catOf(pl) === category);
+    const madeOn = pl => this._planCreatedStr(pl);
+    const inScope = pl => (!range || (madeOn(pl) >= range[0] && madeOn(pl) <= range[1])) && (!category || catOf(pl) === category);
     plans = plans.filter(inScope);
     const isLate = pl => statsOf(pl).overdue.length > 0;
     const scoped = plans;
