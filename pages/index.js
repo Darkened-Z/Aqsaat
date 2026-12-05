@@ -349,7 +349,7 @@ export default class App extends React.Component {
     // local copy; the client refreshes the token and sync resumes once online.
     if (error && localStorage.getItem('aqsat_data')) { this.startSession({ offline: true }); return; }
     // Prefill a login saved on this device.
-    let saved = null; try { saved = JSON.parse(localStorage.getItem('aqsat_login') || 'null'); } catch (e) {}
+    let saved = null; try { saved = JSON.parse(localStorage.getItem('aqsat_login') || 'null'); if (saved && saved.p) { delete saved.p; localStorage.setItem('aqsat_login', JSON.stringify(saved)); } } catch (e) {}
     // A link the owner sent (?u=username) fills in the username.
     const linkUser = new URLSearchParams(window.location.search).get('u');
     if (linkUser && (!saved || saved.u.toLowerCase() !== linkUser.toLowerCase())) saved = { u: linkUser, p: '', link: true };
@@ -388,7 +388,7 @@ export default class App extends React.Component {
     const { data, error } = await supabase.auth.signInWithPassword({ email: this._loginEmail(loginUser), password: this._loginPass(loginPassword) });
     if (error) { this.setState({ loginBusy: false, loginError: 'Wrong username or password / غلط یوزر نیم یا پاس ورڈ' }); return; }
     try {
-      if (loginRemember) localStorage.setItem('aqsat_login', JSON.stringify({ u: loginUser.trim(), p: loginPassword }));
+      if (loginRemember) localStorage.setItem('aqsat_login', JSON.stringify({ u: loginUser.trim() }));
       else localStorage.removeItem('aqsat_login');
     } catch (e) {}
     this.setState({ loginBusy: false });
@@ -523,6 +523,7 @@ export default class App extends React.Component {
     let localData = null;
     try { const raw = localStorage.getItem('aqsat_data'); if (raw) localData = JSON.parse(raw); } catch (e) {}
     if (localData && localData.customers) {
+      if (!this._syncSnapshot) this._syncSnapshot = this._snapshotOf(localData);
       this.setState({ customers: localData.customers || [], products: localData.products || [], plans: localData.plans || [], settings: localData.settings || this.state.settings, ledger: localData.ledger || [], udpiEntries: localData.udpiEntries || [], invoices: localData.invoices || [], staff: localData.staff || [], ...extra });
       return (localData.plans?.length || 0) + (localData.customers?.length || 0);
     }
@@ -1920,7 +1921,7 @@ export default class App extends React.Component {
     const amount = parseFloat(m.amount) || 0;
     const advance = parseFloat(m.advance) || 0;
     if (amount <= 0) { alert('Enter salary amount'); return; }
-    const net = amount - advance;
+    const net = Math.max(0, amount - advance);
     const s = this.activeStaff().find(x => x.id === m.staffId);
     if (!s) return;
     const payment = { id: 'sp_' + Date.now().toString(36), month: m.month, gross: amount, advance, net, date: this.todayStr(), accountId: m.accountId, note: m.note };
@@ -2239,7 +2240,7 @@ export default class App extends React.Component {
     let overdueList = [];
     this.activePlans().forEach(pl => {
       const c = this.state.customers.find(x => x.id === pl.customerId);
-      const p = this.state.products.find(x => x.id === pl.productId);
+      const p = this._planProduct(pl);
       if (!c || !c.phone) return;
       pl.schedule.forEach(s => { const diff = this.dayDiff(s.dueDate); if (!s.paid && diff < 0) overdueList.push({ pl, s, c, p, diff }); });
     });
@@ -2319,8 +2320,8 @@ export default class App extends React.Component {
   exportCSV = () => {
     const rows = [['Customer', 'Product', 'Total', 'Down', 'Monthly', 'Paid', 'Remaining', 'Status', 'Start Date']];
     this.activePlans().forEach(pl => {
-      const c = this.state.customers.find(x => x.id === pl.customerId);
-      const p = this.state.products.find(x => x.id === pl.productId);
+      const c = this._planCustomer(pl);
+      const p = this._planProduct(pl);
       const st = this.planStats(pl);
       rows.push([c.name, p.name, pl.total, pl.down, pl.monthly, st.paidAmount, st.remaining, pl.status, pl.startDate]);
     });
@@ -2400,18 +2401,18 @@ export default class App extends React.Component {
         const createdMs = parseInt(idPart, 36);
         const createdDate = isFinite(createdMs) && createdMs > 0 ? new Date(createdMs) : (pl.startDate ? new Date(pl.startDate) : null);
         const createdKey = createdDate ? createdDate.getFullYear() + '-' + String(createdDate.getMonth() + 1).padStart(2, '0') : '';
-        if (createdKey === mKey && selIds.includes(pl.accountId)) {
+        if (createdKey === mKey && (selIds.length >= accs.length || selIds.includes(pl.accountId))) {
           downPayments += (pl.down || 0);
           productCost += (pl.total || 0);
         }
         pl.schedule.forEach(s => {
-          if (s.paid && s.paidDate && s.paidDate.slice(0, 7) === mKey && selIds.includes(s.accountId)) {
+          if (s.paid && s.paidDate && s.paidDate.slice(0, 7) === mKey && (selIds.length >= accs.length || selIds.includes(s.accountId || pl.accountId))) {
             instCollected += (s.amountPaid || s.amount);
             instProfit += (s.amountPaid || s.amount) * profitPerRupee;
           }
         });
       });
-      const mLedger = this.activeLedger().filter(le => le.date && le.date.slice(0, 7) === mKey && selIds.includes(le.accountId) && !le.udpiRef && le.category !== 'Udhar' && le.category !== 'Udhar Return' && !this._isPlanLedgerEntry(le));
+      const mLedger = this.activeLedger().filter(le => le.date && le.date.slice(0, 7) === mKey && (selIds.length >= accs.length || selIds.includes(le.accountId)) && !le.udpiRef && le.category !== 'Udhar' && le.category !== 'Udhar Return' && !this._isPlanLedgerEntry(le));
       const ledgerIncome = mLedger.filter(le => le.type === 'income').reduce((s, le) => s + le.amount, 0);
       const ledgerExpense = mLedger.filter(le => le.type === 'expense').reduce((s, le) => s + le.amount, 0);
       const totalIncome = instCollected + downPayments + ledgerIncome;
@@ -2819,7 +2820,7 @@ export default class App extends React.Component {
     recentPayments.sort((a, b) => a.pDiff - b.pDiff);
 
     const receivedTodayList = recentPayments.filter(r => r.pDiff === 0);
-    const totalReceivedToday = receivedTodayList.reduce((s, r) => s + r.s.amount, 0);
+    const totalReceivedToday = receivedTodayList.reduce((s, r) => s + this._cashPaid(r.s), 0);
 
     const kpiCard = (label, ur, value, sub, tone, onClick, extra) => {
       const ac = { green: '#0f6b4b', amber: '#a26a10', red: '#a4362b', neutral: '#1a2b1f' }[tone];
@@ -2873,7 +2874,7 @@ export default class App extends React.Component {
             if (showReceived) {
               return h('div', {
                 key: i,
-                onClick: () => { closeKpiModal(); this.setState({ selectedPlan: r.pl.id }); },
+                onClick: () => { closeKpiModal(); this.openPlan(r.pl); },
                 style: { display: 'flex', alignItems: 'center', gap: 10, padding: '11px 0', borderTop: i === 0 ? 'none' : '1px solid #e6f4ed', cursor: 'pointer' }
               },
                 h('div', { style: { width: 38, height: 38, borderRadius: 10, background: (c && c.color) || '#d3e9dd', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 13, flexShrink: 0 } }, (c && c.avatar) || '?'),
@@ -2883,14 +2884,14 @@ export default class App extends React.Component {
                   h('div', { style: { fontSize: 10, color: '#0f6b4b', fontWeight: 700, marginTop: 2 } }, '✓ Paid Today / آج وصول ہوا'),
                 ),
                 h('div', { style: { textAlign: 'right', flexShrink: 0 } },
-                  h('div', { className: 'mono', style: { fontWeight: 800, fontSize: 14, color: '#0f6b4b' } }, '+ ' + this.fmtPKR(r.s.amount)),
+                  h('div', { className: 'mono', style: { fontWeight: 800, fontSize: 14, color: '#0f6b4b' } }, '+ ' + this.fmtPKR(this._cashPaid(r.s))),
                   h('div', { style: { fontSize: 10, color: '#7a7663', marginTop: 1 } }, 'Received'),
                 ),
               );
             }
             return h('div', {
               key: i,
-              onClick: () => { closeKpiModal(); this.setState({ selectedPlan: r.pl.id }); },
+              onClick: () => { closeKpiModal(); this.openPlan(r.pl); },
               style: { display: 'flex', alignItems: 'center', gap: 10, padding: '11px 0', borderTop: i === 0 ? 'none' : '1px solid #e6f4ed', cursor: 'pointer' }
             },
               h('div', { style: { width: 38, height: 38, borderRadius: 10, background: (c && c.color) || '#d3e9dd', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 13, flexShrink: 0 } }, (c && c.avatar) || '?'),
@@ -2933,7 +2934,7 @@ export default class App extends React.Component {
             const dLabel = r.diff === 1 ? 'Tomorrow' : 'In ' + r.diff + ' days';
             return h('div', {
               key: i,
-              onClick: () => { closeKpiModal(); this.setState({ selectedPlan: r.pl.id }); },
+              onClick: () => { closeKpiModal(); this.openPlan(r.pl); },
               style: { display: 'flex', alignItems: 'center', gap: 10, padding: '11px 0', borderTop: i === 0 ? 'none' : '1px solid #f0e6c8', cursor: 'pointer' }
             },
               h('div', { style: { width: 38, height: 38, borderRadius: 10, background: (c && c.color) || '#f6e2af', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 13, flexShrink: 0 } }, (c && c.avatar) || '?'),
@@ -2973,7 +2974,7 @@ export default class App extends React.Component {
             const lateFee = this.computeLateFee(r.s, r.pl);
             return h('div', {
               key: i,
-              onClick: () => { closeKpiModal(); this.setState({ selectedPlan: r.pl.id }); },
+              onClick: () => { closeKpiModal(); this.openPlan(r.pl); },
               style: { display: 'flex', alignItems: 'center', gap: 10, padding: '11px 0', borderTop: i === 0 ? 'none' : '1px solid #f5cac2', cursor: 'pointer' }
             },
               h('div', { style: { width: 38, height: 38, borderRadius: 10, background: (c && c.color) || '#f5cac2', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 13, flexShrink: 0 } }, (c && c.avatar) || '?'),
@@ -3020,7 +3021,7 @@ export default class App extends React.Component {
             const pct = st.total > 0 ? Math.round(st.paidAmount / st.total * 100) : 0;
             return h('div', {
               key: i,
-              onClick: () => { closeKpiModal(); this.setState({ selectedPlan: r.pl.id }); },
+              onClick: () => { closeKpiModal(); this.openPlan(r.pl); },
               style: { display: 'flex', alignItems: 'center', gap: 10, padding: '11px 0', borderTop: i === 0 ? 'none' : '1px solid #e6eae5', cursor: 'pointer' }
             },
               h('div', { style: { width: 38, height: 38, borderRadius: 10, background: (c && c.color) || '#e6eae5', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 13, flexShrink: 0 } }, (c && c.avatar) || '?'),
@@ -3331,7 +3332,7 @@ export default class App extends React.Component {
             : scroll(recentPayments.map((row, i) => h('div', { key: i, className: 'list-row' },
               h('div', { style: { width: 32, height: 32, borderRadius: '50%', background: '#eaf5ee', color: '#0f6b4b', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } }, icon('check', 16, { stroke: 2.5 })),
               nameCol(row.c ? row.c.name : '—', (row.pDiff === 0 ? 'Today' : row.pDiff === 1 ? 'Yesterday' : row.pDiff + ' days ago') + ' · ' + (row.p ? row.p.name : '')),
-              h('div', { className: 'mono', style: { fontWeight: 700, fontSize: 13.5, color: '#0f6b4b', flexShrink: 0 } }, '+' + this.fmtPKR(row.s.amount)),
+              h('div', { className: 'mono', style: { fontWeight: 700, fontSize: 13.5, color: '#0f6b4b', flexShrink: 0 } }, '+' + this.fmtPKR(this._cashPaid(row.s))),
             )), 380),
         ),
       ),
@@ -3466,10 +3467,22 @@ export default class App extends React.Component {
     );
   }
 
+  // Open a plan where it lives: the customer's page, or the Plans list
+  // (expanded) when the customer is gone.
+  openPlan(pl) {
+    if (!pl) return;
+    if (this.state.customers.some(c => c.id === pl.customerId) && this.canRoute('customer')) { this.go('customer', { id: pl.customerId }); return; }
+    this.setState({ planOpen: { ...(this.state.planOpen || {}), [pl.id]: true }, planFilter: 'all', planPeriod: 'all', planCategory: '', planLimit: Math.max(this.state.planLimit || 30, this.state.plans.length) }, () => this.go('plans'));
+  }
+
+  // A plan can outlive its customer or product (deleted, or not synced yet).
+  _planCustomer(pl) { return this.state.customers.find(x => x.id === pl.customerId) || { id: pl.customerId, name: 'Unknown customer', nameUr: 'نامعلوم گاہک', phone: '', missing: true }; }
+  _planProduct(pl) { return this.state.products.find(x => x.id === pl.productId) || { id: pl.productId, name: 'Deleted product', nameUr: 'حذف شدہ پروڈکٹ', category: '', emoji: '📦', price: pl.total || 0, missing: true }; }
+
   renderPlanCard(pl) {
     const h = this.h;
-    const p = this.state.products.find(x => x.id === pl.productId);
-    const c = this.state.customers.find(x => x.id === pl.customerId);
+    const p = this._planProduct(pl);
+    const c = this._planCustomer(pl);
     const st = this.planStats(pl);
     const isOverdue = st.overdue.length > 0;
     return h('div', { key: pl.id, style: { background: '#ffffff', border: '1px solid #ece8dc', borderRadius: 16, padding: 20 } },
@@ -4045,8 +4058,8 @@ export default class App extends React.Component {
         if (s.paid && s.paidDate) {
           const mKey = s.paidDate.slice(0, 7);
           if (monthlyData[mKey]) {
-            monthlyData[mKey].collected += s.amount;
-            monthlyData[mKey].profitEarned += s.amount * profitPerRupee;
+            monthlyData[mKey].collected += this._cashPaid(s);
+            monthlyData[mKey].profitEarned += this._cashPaid(s) * profitPerRupee;
           }
         }
       });
@@ -4583,8 +4596,8 @@ export default class App extends React.Component {
     const h = this.h;
     let overdueList = [];
     this.activePlans().forEach(pl => {
-      const c = this.state.customers.find(x => x.id === pl.customerId);
-      const p = this.state.products.find(x => x.id === pl.productId);
+      const c = this._planCustomer(pl);
+      const p = this._planProduct(pl);
       pl.schedule.forEach(s => { const diff = this.dayDiff(s.dueDate); if (!s.paid && diff < 0) overdueList.push({ pl, s, c, p, diff }); });
     });
     overdueList.sort((a, b) => a.diff - b.diff);
@@ -4611,7 +4624,7 @@ export default class App extends React.Component {
             h('div', { style: { fontSize: 12, color: '#a4362b', fontWeight: 500 } }, Math.abs(r.diff) + ' days late · ' + r.p.name + ' · ' + this.fmtPKR(r.s.amount)),
           ),
           h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
-            h('a', { href: this.waLink(r.c.phone, r.c.name, r.s.amount, r.s.dueDate), target: '_blank', rel: 'noopener', style: { background: '#25D366', color: 'white', padding: '8px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' } }, '💬 Manual'),
+            r.c.phone && h('a', { href: this.waLink(r.c.phone, r.c.name, r.s.amount, r.s.dueDate), target: '_blank', rel: 'noopener', style: { background: '#25D366', color: 'white', padding: '8px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' } }, '💬 Manual'),
             h('button', { onClick: () => this.sendInstallmentReminder(r.c, r.pl, r.p, r.s), disabled: this.state.installmentAutoSending, style: { background: this.state.installmentAutoSending ? '#94a3b8' : '#0f6b4b', color: 'white', padding: '8px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600 } }, '🤖 Auto'),
             h('a', { href: this.getPortalLink(r.c.phone), target: '_blank', rel: 'noopener', style: { background: '#f4f1e6', color: '#3a4a3f', padding: '8px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' } }, '🔗 Portal'),
             r.c.phone ? h('a', { href: 'tel:' + r.c.phone, style: { background: '#f4f1e6', color: '#3a4a3f', padding: '8px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' } }, '📞 Call') : null,
@@ -4751,8 +4764,8 @@ export default class App extends React.Component {
           ),
         ),
         this.state.syncStatus === 'error' ? h('div', { style: { background: '#fdecea', border: '1px solid #f5cac2', borderRadius: 8, padding: '10px 12px', fontSize: 11, color: '#a4362b', marginBottom: 12 } },
-          h('div', { style: { fontWeight: 700, marginBottom: 6 } }, '⚠ Sync error — run this SQL in your Supabase SQL Editor:'),
-          h('pre', { style: { fontFamily: 'monospace', fontSize: 10, margin: 0, whiteSpace: 'pre-wrap', userSelect: 'all', lineHeight: 1.6 } }, 'create table if not exists shops (\n  id text primary key,\n  data jsonb not null,\n  updated_at timestamptz default now()\n);\nalter table shops enable row level security;\ncreate policy "public access" on shops for all using (true);'),
+          h('div', { style: { fontWeight: 700, marginBottom: 4 } }, '⚠ Sync error — changes are saved on this device and will upload when the connection is back.'),
+          h('div', null, 'If this keeps showing, check the internet connection and reload the app. Your changes stay on this device until they upload.'),
         ) : null,
         row('Dark mode', 'ڈارک موڈ', h('button', { onClick: this.toggleDark, style: { padding: '8px 16px', borderRadius: 8, background: this.state.darkMode ? '#1a2b1f' : '#f4f1e6', color: this.state.darkMode ? '#eaf5ee' : '#3a4a3f', fontWeight: 600, fontSize: 13, border: 'none', cursor: 'pointer' } }, this.state.darkMode ? '🌙 Dark On' : '☀️ Dark Off')),
         row('App PIN', 'ایپ PIN', h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
@@ -5415,7 +5428,7 @@ export default class App extends React.Component {
           const total = (pl.schedule || []).length;
           const collected = (pl.schedule || []).filter(s => s.paid).reduce((ss, s) => ss + (s.amountPaid || s.amount), 0);
           const pct = total > 0 ? Math.round(paid / total * 100) : 0;
-          return h('div', { key: pl.id, onClick: () => this.go('plan', pl.id), style: { cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 10, padding: '10px 0', borderTop: i === 0 ? 'none' : '1px solid #f2eee2' } },
+          return h('div', { key: pl.id, onClick: () => this.openPlan(pl), style: { cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 10, padding: '10px 0', borderTop: i === 0 ? 'none' : '1px solid #f2eee2' } },
             h('div', { style: { width: 36, height: 36, borderRadius: 10, background: '#eaf5ee', color: '#0f6b4b', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 13, flexShrink: 0 } }, paid + '/' + total),
             h('div', { style: { flex: 1, minWidth: 0 } },
               h('div', { style: { fontWeight: 700, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, c ? c.name : 'Unknown'),
@@ -7526,12 +7539,12 @@ export default class App extends React.Component {
         const createdMs = parseInt(idPart, 36);
         const createdDate = isFinite(createdMs) && createdMs > 0 ? new Date(createdMs) : (pl.startDate ? new Date(pl.startDate) : null);
         const createdKey = createdDate ? createdDate.getFullYear() + '-' + String(createdDate.getMonth() + 1).padStart(2, '0') : '';
-        if (createdKey === mKey && selIds.includes(pl.accountId)) {
+        if (createdKey === mKey && (selIds.length >= accs.length || selIds.includes(pl.accountId))) {
           downPayments += (pl.down || 0);
           productCost += (pl.total || 0);
         }
         pl.schedule.forEach(s => {
-          if (s.paid && s.paidDate && s.paidDate.slice(0, 7) === mKey && selIds.includes(s.accountId)) {
+          if (s.paid && s.paidDate && s.paidDate.slice(0, 7) === mKey && (selIds.length >= accs.length || selIds.includes(s.accountId || pl.accountId))) {
             instCollected += (s.amountPaid || s.amount);
             instProfit += (s.amountPaid || s.amount) * profitPerRupee;
           }
@@ -7539,7 +7552,7 @@ export default class App extends React.Component {
       });
 
       // Exclude plan-related ledger entries — they're counted from plan records above.
-      const mLedger = this.activeLedger().filter(le => le.date && le.date.slice(0, 7) === mKey && selIds.includes(le.accountId) && !le.udpiRef && le.category !== 'Udhar' && le.category !== 'Udhar Return' && !this._isPlanLedgerEntry(le));
+      const mLedger = this.activeLedger().filter(le => le.date && le.date.slice(0, 7) === mKey && (selIds.length >= accs.length || selIds.includes(le.accountId)) && !le.udpiRef && le.category !== 'Udhar' && le.category !== 'Udhar Return' && !this._isPlanLedgerEntry(le));
       const ledgerIncome = mLedger.filter(le => le.type === 'income').reduce((s, le) => s + le.amount, 0);
       const ledgerExpense = mLedger.filter(le => le.type === 'expense').reduce((s, le) => s + le.amount, 0);
 
@@ -8099,8 +8112,8 @@ export default class App extends React.Component {
     const ctx = this.state.paymentContext;
     if (!ctx) return null;
     const pl = this.state.plans.find(p => p.id === ctx.planId);
-    const c = this.state.customers.find(x => x.id === pl.customerId);
-    const p = this.state.products.find(x => x.id === pl.productId);
+    const c = this._planCustomer(pl);
+    const p = this._planProduct(pl);
     const s = pl.schedule.find(x => x.n === ctx.installmentN);
     const lateFee = this.computeLateFee(s, pl);
     const totalDue = s.amount + lateFee;
@@ -8148,11 +8161,28 @@ export default class App extends React.Component {
     );
   }
 
+  shareReceipt(r) {
+    const amt = r.amountCollected != null ? r.amountCollected : (r.installment && r.installment.amount);
+    const lines = [
+      (this.state.settings.businessName || 'Aqsat') + ' — Payment Receipt',
+      'Receipt #' + r.receiptNo + ' · ' + this.fmtDate(r.date),
+      '',
+      'Customer: ' + (r.customer ? r.customer.name : '—'),
+      'Product: ' + (r.product ? r.product.name : '—'),
+      'Installment: ' + (r.installment ? r.installment.n : '—') + ' / ' + (r.plan ? r.plan.months : '—'),
+      'Received: ' + this.fmtPKR(amt),
+    ];
+    if (r.plan && r.plan.voucherNo) lines.push('Voucher: ' + r.plan.voucherNo);
+    lines.push('', 'Shukriya!');
+    const num = r.customer && r.customer.phone ? this._waPhone(r.customer.phone) : '';
+    window.open('https://wa.me/' + (num || '') + '?text=' + encodeURIComponent(lines.join('\n')), '_blank');
+  }
+
   renderReceipt() {
     const h = this.h;
     const r = this.state.receiptData;
     if (!r) return null;
-    return h('div', { onClick: this.closeReceipt, style: { position: 'fixed', inset: 0, background: 'rgba(26,43,31,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50, padding: 20, backdropFilter: 'blur(4px)' } },
+    return h('div', { className: 'receipt-modal', onClick: this.closeReceipt, style: { position: 'fixed', inset: 0, background: 'rgba(26,43,31,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50, padding: 20, backdropFilter: 'blur(4px)' } },
       h('div', { onClick: e => e.stopPropagation(), style: { background: '#ffffff', borderRadius: 20, padding: 28, width: '100%', maxWidth: 380, textAlign: 'center', animation: 'slideIn .2s ease' } },
         h('div', { style: { width: 64, height: 64, borderRadius: '50%', background: '#eaf5ee', color: '#0f6b4b', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 32, margin: '0 auto 16px' } }, '✓'),
         h('div', { style: { fontSize: 20, fontWeight: 800, letterSpacing: '-0.01em' } }, 'Payment Received'),
@@ -8166,7 +8196,7 @@ export default class App extends React.Component {
         ),
         h('div', { style: { display: 'flex', gap: 8, marginTop: 20 } },
           h('button', { onClick: () => window.print(), style: { flex: 1, padding: 12, borderRadius: 10, background: '#f4f1e6', fontWeight: 600 } }, '🖨️ Print'),
-          h('button', { style: { flex: 1, padding: 12, borderRadius: 10, background: '#25D366', color: 'white', fontWeight: 600 } }, '💬 Share'),
+          h('button', { onClick: () => this.shareReceipt(r), style: { flex: 1, padding: 12, borderRadius: 10, background: '#25D366', color: 'white', fontWeight: 600 } }, '💬 Share'),
           h('button', { onClick: this.closeReceipt, style: { flex: 1, padding: 12, borderRadius: 10, background: '#0f6b4b', color: 'white', fontWeight: 700 } }, 'Done'),
         ),
       ),
@@ -8178,8 +8208,8 @@ export default class App extends React.Component {
     const em = this.state.editPlanModal;
     const pl = this.state.plans.find(p => p.id === em.planId);
     if (!pl) return null;
-    const c = this.state.customers.find(x => x.id === pl.customerId);
-    const p = this.state.products.find(x => x.id === pl.productId);
+    const c = this._planCustomer(pl);
+    const p = this._planProduct(pl);
     const setDraft = (k, v) => this.setState({ editPlanModal: { ...this.state.editPlanModal, [k]: v } });
     const updateInst = (n, field, val) => {
       setDraft('draftSchedule', em.draftSchedule.map(s => s.n === n ? { ...s, [field]: val } : s));
@@ -8343,8 +8373,8 @@ export default class App extends React.Component {
     const { planId } = this.state.deletePlanModal;
     const pl = this.state.plans.find(p => p.id === planId);
     if (!pl) return null;
-    const c = this.state.customers.find(x => x.id === pl.customerId);
-    const p = this.state.products.find(x => x.id === pl.productId);
+    const c = this._planCustomer(pl);
+    const p = this._planProduct(pl);
     return h('div', { onClick: this.closeDeletePlan, style: { position: 'fixed', inset: 0, background: 'rgba(26,43,31,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50, padding: 20, backdropFilter: 'blur(4px)' } },
       h('div', { onClick: e => e.stopPropagation(), style: { background: '#ffffff', borderRadius: 20, padding: 28, width: '100%', maxWidth: 400, animation: 'slideIn .2s ease' } },
         h('div', { style: { fontSize: 36, textAlign: 'center', marginBottom: 12 } }, '🗑'),

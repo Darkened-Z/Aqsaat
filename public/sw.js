@@ -8,7 +8,7 @@
 //   2. Next.js build assets under /_next/static/ are content-hashed, so their
 //      URL changes whenever the file changes. They are safe to serve cache-first,
 //      which is what makes the app open instantly with no connection.
-const CACHE = 'aqsat-v8';
+const CACHE = 'aqsat-v9';
 const PRECACHE = ['/', '/manifest.json', '/icon-w-192.png', '/icon-w-512.png', '/apple-touch-icon-w.png'];
 
 // Let a freshly-installed worker take over immediately when the page asks.
@@ -38,6 +38,9 @@ function isCacheable(req) {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return false;   // Supabase, fonts, CDNs
   if (url.pathname.startsWith('/api/')) return false;      // always live
+  // Customer-facing pages carry one customer's details; never keep them on
+  // a phone that someone else may pick up.
+  if (url.pathname.startsWith('/portal') || url.pathname.startsWith('/pay/')) return false;
   return true;
 }
 

@@ -151,4 +151,8 @@ input:focus, select:focus, textarea:focus { border-color: #0f6b4b !important; ou
   .mobile-only, .desktop-only, aside, nav, button:not(.print-keep), .screen-container > *:not(.receipt-print) { display: none !important; }
   body { background: white; }
   @page { margin: 10mm; }
+  /* Receipt open: print just the receipt card, not the app behind it. */
+  body:has(.receipt-modal) * { visibility: hidden; }
+  body:has(.receipt-modal) .receipt-modal, body:has(.receipt-modal) .receipt-modal * { visibility: visible; }
+  .receipt-modal { position: absolute !important; inset: 0 auto auto 0 !important; width: 100%; background: white !important; align-items: flex-start !important; }
 }
