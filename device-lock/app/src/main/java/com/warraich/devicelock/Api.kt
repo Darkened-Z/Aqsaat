@@ -24,7 +24,8 @@ data class CheckinResult(
     val commands: org.json.JSONArray? = null  // remote fixes from /devices (Commands)
 )
 
-data class ClaimResult(val ok: Boolean, val deviceId: String = "", val secret: String = "", val baseUrl: String = "", val error: String = "")
+/** httpStatus 0 = the server was not reached. */
+data class ClaimResult(val ok: Boolean, val deviceId: String = "", val secret: String = "", val baseUrl: String = "", val error: String = "", val httpStatus: Int = 0)
 
 object Api {
     /** Exchange a short claim code for this device's id + secret. */
@@ -35,12 +36,13 @@ object Api {
                 setRequestProperty("Content-Type", "application/json")
             }
             conn.outputStream.use { it.write(JSONObject().put("claimCode", claimCode).toString().toByteArray()) }
-            val ok = conn.responseCode in 200..299
+            val status = conn.responseCode
+            val ok = status in 200..299
             val text = (if (ok) conn.inputStream else conn.errorStream).bufferedReader().use { it.readText() }
             conn.disconnect()
-            val j = JSONObject(text)
-            if (ok) ClaimResult(true, j.getString("deviceId"), j.getString("secret"), j.optString("baseUrl", baseUrl))
-            else ClaimResult(false, error = j.optString("error", "failed"))
+            val j = runCatching { JSONObject(text) }.getOrElse { JSONObject() }
+            if (ok) ClaimResult(true, j.getString("deviceId"), j.getString("secret"), j.optString("baseUrl", baseUrl), httpStatus = status)
+            else ClaimResult(false, error = j.optString("error", "failed ($status)"), httpStatus = status)
         } catch (e: Exception) {
             ClaimResult(false, error = e.message ?: "network error")
         }

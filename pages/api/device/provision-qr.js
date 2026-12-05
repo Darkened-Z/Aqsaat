@@ -13,6 +13,11 @@ export default async function handler(req, res) {
   const { apkUrl, checksum, ssid, wifiPass } = req.query;
   if (!apkUrl || !checksum)
     return res.status(400).json({ error: 'apkUrl and checksum required' });
+  // Per-phone QR: the claim code rides in the admin-extras bundle and the lock app
+  // (v1.25+) enrolls itself after setup, so nobody types it. Older apps ignore it.
+  const claimCode = String(req.query.claimCode || '').trim().toUpperCase();
+  if (claimCode && !/^[A-Z0-9]{6,8}$/.test(claimCode))
+    return res.status(400).json({ error: 'bad claim code' });
 
   const spec = {
     'android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME': ADMIN,
@@ -21,6 +26,7 @@ export default async function handler(req, res) {
     'android.app.extra.PROVISIONING_SKIP_ENCRYPTION': true,
     'android.app.extra.PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED': true,
   };
+  if (claimCode) spec['android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE'] = { claimCode };
   if (ssid) {
     spec['android.app.extra.PROVISIONING_WIFI_SSID'] = String(ssid);
     if (wifiPass) {
