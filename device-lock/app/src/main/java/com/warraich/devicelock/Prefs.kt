@@ -68,6 +68,10 @@ class Prefs(ctx: Context) {
     var planJson: String    get() = sp.getString("planJson", "") ?: "";        set(v) = sp.edit().putString("planJson", v).apply()
     var planAtMs: Long      get() = sp.getLong("planAtMs", 0L);                 set(v) = sp.edit().putLong("planAtMs", v).apply()
 
+    // Claim code from a per-phone setup QR, kept until the claim succeeds (SelfClaim).
+    var pendingClaim: String get() = sp.getString("pendingClaim", "") ?: "";     set(v) = sp.edit().putString("pendingClaim", v).apply()
+    var claimError: String   get() = sp.getString("claimError", "") ?: "";       set(v) = sp.edit().putString("claimError", v).apply()
+
     fun saveEnrollment(id: String, sec: String, url: String) {
         deviceId = id; secret = sec; baseUrl = url.trimEnd('/')
         lastOkMs = System.currentTimeMillis()

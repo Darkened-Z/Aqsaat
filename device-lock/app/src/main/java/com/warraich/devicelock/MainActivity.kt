@@ -46,11 +46,51 @@ class MainActivity : AppCompatActivity() {
             textSize = 14f; setPadding(0, pad(6), 0, pad(16))
         })
 
-        root.addView(enrollBlock())
+        val pending = p.pendingClaim
+        if (pending.isNotBlank() && owner) {
+            root.addView(TextView(this).apply {
+                text = "Connecting this phone to the shop…\nفون دکان سے جُڑ رہا ہے… انٹرنیٹ آن رکھیں"
+                textSize = 16f; setPadding(0, 0, 0, pad(16))
+            })
+            autoClaim()
+        } else if (p.claimError.isNotBlank()) {
+            root.addView(TextView(this).apply {
+                text = "Setup code not accepted: ${p.claimError}\nType a new code from the Devices page."
+                textSize = 13f; setPadding(0, 0, 0, pad(12))
+            })
+        }
+        root.addView(enrollBlock(pending))
         setContentView(root)
     }
 
-    private fun enrollBlock(): LinearLayout {
+    private var claiming = false
+
+    /** Code from a per-phone setup QR: claim without typing; retries in the background if offline. */
+    private fun autoClaim() {
+        if (claiming) return
+        claiming = true
+        CoroutineScope(Dispatchers.Main).launch {
+            val r = withContext(Dispatchers.IO) { SelfClaim.claim(this@MainActivity) }
+            claiming = false
+            when (r) {
+                is SelfClaim.Outcome.Done -> enrolledNow()
+                is SelfClaim.Outcome.Offline -> {
+                    SelfClaim.schedule(this@MainActivity)
+                    Toast.makeText(this@MainActivity, "No internet yet — will connect automatically", Toast.LENGTH_LONG).show()
+                }
+                else -> if (!isFinishing) render()
+            }
+        }
+    }
+
+    private fun enrolledNow() {
+        requestCallScreeningRole()
+        checkNow()
+        render()
+        loadPlan()
+    }
+
+    private fun enrollBlock(prefill: String = ""): LinearLayout {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(TextView(this).apply {
             text = "Enter the enrollment code from the Devices page:"; textSize = 14f
@@ -59,6 +99,7 @@ class MainActivity : AppCompatActivity() {
             hint = "e.g. K7M2PQR"
             filters = arrayOf(android.text.InputFilter.AllCaps(), android.text.InputFilter.LengthFilter(7))
             layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+            if (prefill.isNotBlank()) setText(prefill)
         }
         box.addView(code)
         box.addView(Button(this).apply {
@@ -66,24 +107,14 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 val c = code.text.toString().trim()
                 if (c.length < 6) { Toast.makeText(this@MainActivity, "Enter the code", Toast.LENGTH_SHORT).show(); return@setOnClickListener }
-                val base = p.baseUrl
-                if (base.isNullOrBlank()) { Toast.makeText(this@MainActivity, "App has no server URL compiled in", Toast.LENGTH_LONG).show(); return@setOnClickListener }
                 isEnabled = false
                 CoroutineScope(Dispatchers.Main).launch {
-                    val r = withContext(Dispatchers.IO) { Api.claim(base, c) }
-                    if (r.ok) {
-                        p.saveEnrollment(r.deviceId, r.secret, r.baseUrl)
-                        CheckinWorker.schedule(this@MainActivity)
-                        LockManager(this@MainActivity).applyOwnerPolicies()
-                        Notify.managed(this@MainActivity)
-                        Push.init(this@MainActivity)
-                        requestCallScreeningRole()
-                        checkNow()
-                        render()
-                        loadPlan()
-                    } else {
-                        isEnabled = true
-                        Toast.makeText(this@MainActivity, "Enroll failed: ${r.error}", Toast.LENGTH_LONG).show()
+                    val r = withContext(Dispatchers.IO) { SelfClaim.claim(this@MainActivity, c) }
+                    when (r) {
+                        is SelfClaim.Outcome.Done -> enrolledNow()
+                        is SelfClaim.Outcome.Refused -> { isEnabled = true; Toast.makeText(this@MainActivity, "Enroll failed: ${r.error}", Toast.LENGTH_LONG).show() }
+                        is SelfClaim.Outcome.Offline -> { isEnabled = true; Toast.makeText(this@MainActivity, "Enroll failed: ${r.error}", Toast.LENGTH_LONG).show() }
+                        else -> isEnabled = true
                     }
                 }
             }

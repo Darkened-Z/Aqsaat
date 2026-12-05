@@ -46,10 +46,24 @@ jobs:
           ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEYPW: ${{ secrets.ANDROID_KEY_PASSWORD }}
 
+      # Firebase client config for instant 'check in now' pushes. Without it the APK
+      # builds with push off and phones fall back to the 6-hour heartbeat.
+      - name: Write firebase.properties
+        run: |
+          printf 'appId=%s\napiKey=%s\nprojectId=%s\nsenderId=%s\n' \
+            "$FCM_APP_ID" "$FCM_API_KEY" "$FCM_PROJECT_ID" "$FCM_SENDER_ID" > "$RUNNER_TEMP/firebase.properties"
+          [ -n "$FCM_APP_ID" ] && [ -n "$FCM_PROJECT_ID" ] || { echo "::error::FCM_* secrets missing: APK would ship without push"; exit 1; }
+        env:
+          FCM_APP_ID: ${{ secrets.FCM_APP_ID }}
+          FCM_API_KEY: ${{ secrets.FCM_API_KEY }}
+          FCM_PROJECT_ID: ${{ secrets.FCM_PROJECT_ID }}
+          FCM_SENDER_ID: ${{ secrets.FCM_SENDER_ID }}
+
       - name: Build signed APK
         run: ./gradlew :app:assembleRelease --no-daemon --console=plain
         env:
           KEYSTORE_PROPERTIES: ${{ runner.temp }}/keystore.properties
+          FIREBASE_PROPERTIES: ${{ runner.temp }}/firebase.properties
 
       - name: Compute provisioning checksum
         id: ck

@@ -14,6 +14,8 @@ import android.os.Bundle
 class ProvisioningActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // A per-phone setup QR carries the claim code; keep it so the phone enrolls itself.
+        SelfClaim.capture(this, intent)
         when (intent.action) {
             DevicePolicyManager.ACTION_GET_PROVISIONING_MODE -> {
                 val result = Intent().putExtra(

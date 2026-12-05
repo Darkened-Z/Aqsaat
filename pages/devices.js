@@ -32,17 +32,19 @@ export default class Devices extends React.Component {
     if (session) this.onAuthed(session.user); else this.setState({ authUser: null });
   }
 
-  showQr = async () => {
+  // claimCode set = the per-phone QR (phone enrolls itself, app v1.25+); unset = the shared shop QR.
+  showQr = async (claimCode) => {
     const { apkUrl, checksum, ssid, wifiPass } = this.state.qrCfg;
     if (!apkUrl || !checksum) { alert('APK URL and signature checksum are required'); return; }
     try { localStorage.setItem('devicelock_qrcfg', JSON.stringify(this.state.qrCfg)); } catch (e) {}
     this.setState({ qrBusy: true });
     try {
       const t = await this.token();
-      const q = new URLSearchParams({ apkUrl, checksum, ssid: ssid || '', wifiPass: wifiPass || '' }).toString();
+      const q = new URLSearchParams({ apkUrl, checksum, ssid: ssid || '', wifiPass: wifiPass || '', ...(claimCode ? { claimCode } : {}) }).toString();
       const resp = await fetch('/api/device/provision-qr?' + q, { headers: { Authorization: 'Bearer ' + t } });
       if (!resp.ok) throw new Error((await resp.json()).error || 'qr failed');
-      this.setState({ qrImg: (await resp.json()).qr });
+      const qr = (await resp.json()).qr;
+      this.setState(claimCode ? { enrollQr: { code: claimCode, img: qr } } : { qrImg: qr });
     } catch (e) { alert(e.message); }
     this.setState({ qrBusy: false });
   };
@@ -851,9 +853,14 @@ export default class Devices extends React.Component {
           {enroll ? (
             <div style={{ marginTop: 12, background: '#fff', border: '1px solid ' + C.line, borderRadius: 6, padding: 12 }}>
               <div style={{ fontSize: 13, color: C.ink, marginBottom: 8, paddingBottom: 8, borderBottom: '1px solid ' + C.line }}>📱 Code for: <b>{enroll.label || 'this phone'}</b>{enroll.customer ? <span style={{ color: C.mut }}> · linked to {enroll.customer}'s plan ✓</span> : null}</div>
-              <div style={{ fontSize: 12, fontWeight: 700, color: C.green, marginBottom: 4 }}>On the phone (after scanning the provisioning QR), open Device Lock and type this code:</div>
+              <div style={{ fontSize: 12, fontWeight: 700, color: C.green, marginBottom: 4 }}>Easiest: scan this phone's own setup QR. It sets the phone up and connects it to this plan by itself, no code to type.</div>
+              <div style={{ fontSize: 12, color: C.mut, marginBottom: 8 }}>Factory-reset the phone, tap the first welcome screen 6 times, scan. Keep the phone on internet until Device Lock shows it. Only for this phone; uses the Wi-Fi saved under Provisioning QR.</div>
+              {this.state.enrollQr && this.state.enrollQr.code === enroll.claimCode
+                ? <div style={{ textAlign: 'center', marginBottom: 10 }}><img src={this.state.enrollQr.img} alt={'Setup QR for ' + (enroll.label || 'this phone')} style={{ width: 280, maxWidth: '100%', borderRadius: 8, border: '1px solid ' + C.line, background: '#fff' }} /></div>
+                : <button onClick={() => this.showQr(enroll.claimCode)} disabled={this.state.qrBusy} style={{ padding: '10px 16px', borderRadius: 10, background: C.green, color: '#fff', fontWeight: 700, fontSize: 13, border: 'none', cursor: 'pointer', marginBottom: 10 }}>{this.state.qrBusy ? 'Building…' : 'Show setup QR for this phone'}</button>}
+              <div style={{ fontSize: 12, fontWeight: 700, color: C.ink, margin: '4px 0' }}>Or, after the shared provisioning QR or the USB tool, type this code in the Device Lock app:</div>
               <div style={{ fontFamily: 'monospace', fontSize: 30, fontWeight: 800, letterSpacing: 4, color: C.ink, textAlign: 'center', padding: '6px 0' }}>{enroll.claimCode}</div>
-              <div style={{ fontSize: 11, color: C.mut }}>One-time, expires in 24h. PC fallback string: <span style={{ fontFamily: 'monospace', wordBreak: 'break-all', userSelect: 'all' }}>{enroll.enrollString}</span></div>
+              <div style={{ fontSize: 11, color: C.mut }}>One-time, expires in 24h. The setup QR needs lock app v1.25+, which the QR downloads. PC fallback string: <span style={{ fontFamily: 'monospace', wordBreak: 'break-all', userSelect: 'all' }}>{enroll.enrollString}</span></div>
             </div>
           ) : null}
         </div>
@@ -890,7 +897,7 @@ export default class Devices extends React.Component {
                 <input placeholder="Wi-Fi SSID (optional)" value={this.state.qrCfg.ssid} onChange={e => this.setState({ qrCfg: { ...this.state.qrCfg, ssid: e.target.value } })} style={fi} />
                 <input placeholder="Wi-Fi password (optional)" value={this.state.qrCfg.wifiPass} onChange={e => this.setState({ qrCfg: { ...this.state.qrCfg, wifiPass: e.target.value } })} style={fi} />
               </div>
-              <button onClick={this.showQr} disabled={this.state.qrBusy} style={{ padding: '10px 16px', borderRadius: 10, background: C.ink, color: '#fff', fontWeight: 700, fontSize: 13, border: 'none', cursor: 'pointer' }}>{this.state.qrBusy ? 'Building…' : 'Show provisioning QR'}</button>
+              <button onClick={() => this.showQr()} disabled={this.state.qrBusy} style={{ padding: '10px 16px', borderRadius: 10, background: C.ink, color: '#fff', fontWeight: 700, fontSize: 13, border: 'none', cursor: 'pointer' }}>{this.state.qrBusy ? 'Building…' : 'Show provisioning QR'}</button>
               {this.state.qrImg ? <div style={{ textAlign: 'center', marginTop: 12 }}><img src={this.state.qrImg} alt="Provisioning QR" style={{ width: 280, maxWidth: '100%', borderRadius: 8, border: '1px solid ' + C.line, background: '#fff' }} /></div> : null}
 
               <div style={{ marginTop: 16, padding: 12, background: '#fff', border: '1px solid ' + C.line, borderRadius: 6 }}>
