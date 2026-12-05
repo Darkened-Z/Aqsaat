@@ -9,6 +9,7 @@ const DevicesPanel = dynamic(() => import('./devices'), { ssr: false, loading: p
 import { MODULE_KEYS, moduleOfRoute } from '../lib/modules';
 import { LoginCard, NewLoginFields, EditLoginFields, newLogin, ROLE_LABEL } from '../lib/ui/StaffLogin';
 import { Icon, icon } from '../lib/ui/icons';
+import { htmlToPdfFile, canShareFile, downloadFile, safeFileName } from '../lib/htmlPdf';
 const AuditPanel = dynamic(() => import('./audit').then(m => m.Audit), { ssr: false, loading: panelLoading });
 const RecoveryPanel = dynamic(() => import('./recovery').then(m => m.Recovery), { ssr: false, loading: panelLoading });
 const AutomationPanel = dynamic(() => import('./automation').then(m => m.Automation), { ssr: false, loading: panelLoading });
@@ -1410,16 +1411,7 @@ export default class App extends React.Component {
       '<div class="no-print" style="text-align:center;margin-top:24px;padding-top:16px;border-top:2px solid #0f6b4b;display:flex;justify-content:center;gap:10px;flex-wrap:wrap"><button type="button" onclick="goBack()" class="btn-back">← Back / واپس جائیں</button><a href="' + waUrl + '" target="_blank" class="btn-wa">💬 Send via WhatsApp / واٹس ایپ پر بھیجیں</a><button type="button" onclick="window.print()" class="btn-print">🖨 Print / Save PDF</button></div>' +
       '<script>function goBack(){try{if(window.opener&&!window.opener.closed){window.close();return;}}catch(e){}if(window.history.length>1){window.history.back();}else{try{window.close();}catch(e){}window.location.href=window.location.origin||"/";}}window.addEventListener("keydown",function(e){if(e.key==="Escape")goBack();});</script>' +
       '</body></html>';
-    let w = null;
-    try { w = window.open('', '_blank'); } catch(e) {}
-    if (w) {
-      w.document.write(html);
-      w.document.close();
-    } else {
-      document.open();
-      document.write(html);
-      document.close();
-    }
+    this.openPdfSheet(html, { title: titleText, text: waMsg });
   };
   exportUdharCSV = () => {
     const entries = this.activeUdpiEntries();
@@ -2465,17 +2457,7 @@ export default class App extends React.Component {
     html += '<script>function goBack(){try{if(window.opener&&!window.opener.closed){window.close();return;}}catch(e){}if(window.history.length>1){window.history.back();}else{try{window.close();}catch(e){}window.location.href=window.location.origin||"/";}}window.addEventListener("keydown",function(e){if(e.key==="Escape")goBack();});</script>';
     html += '</body></html>';
 
-    let w = null;
-    try { w = window.open('', '_blank'); } catch(e) {}
-    if (w) {
-      w.document.write(html);
-      w.document.close();
-      setTimeout(() => w.print(), 400);
-    } else {
-      document.open();
-      document.write(html);
-      document.close();
-    }
+    this.openPdfSheet(html, { title });
   }
 
   toggleDark = () => {
@@ -8161,6 +8143,49 @@ export default class App extends React.Component {
     );
   }
 
+  // Statements and reports: build a real PDF, then let the user send it
+  // (phone share sheet → WhatsApp), download it, or view/print the page.
+  openPdfSheet = async (html, { title, text } = {}) => {
+    const name = safeFileName(title);
+    if (this.state.pdfSheet && this.state.pdfSheet.viewUrl) URL.revokeObjectURL(this.state.pdfSheet.viewUrl);
+    const viewUrl = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    this.setState({ pdfSheet: { busy: true, title: title || 'Document', viewUrl, text: text || '' } });
+    try {
+      const file = await htmlToPdfFile(html, name);
+      if (!this.state.pdfSheet) return;
+      this.setState({ pdfSheet: { ...this.state.pdfSheet, busy: false, file, canShare: canShareFile(file) } });
+    } catch (e) {
+      console.error('PDF failed', e);
+      if (!this.state.pdfSheet) return;
+      this.setState({ pdfSheet: { ...this.state.pdfSheet, busy: false, error: true } });
+    }
+  };
+
+  renderPdfSheet() {
+    const h = this.h;
+    const ps = this.state.pdfSheet;
+    const close = () => { if (ps.viewUrl) URL.revokeObjectURL(ps.viewUrl); this.setState({ pdfSheet: null }); };
+    const send = async () => {
+      try { await navigator.share({ files: [ps.file], title: ps.title, text: ps.text ? ps.text.slice(0, 900) : ps.title }); }
+      catch (e) { if (e && e.name !== 'AbortError') downloadFile(ps.file); }
+    };
+    const viewUrl = ps.viewUrl;
+    const btn = (label, onClick, primary, extra) => h('button', { type: 'button', onClick, style: { width: '100%', height: 48, borderRadius: 12, border: primary ? 0 : '1px solid #e3dfd0', background: primary ? '#0f6b4b' : '#ffffff', color: primary ? '#ffffff' : '#1a2b1f', fontWeight: 700, fontSize: 14, ...(extra || {}) } }, label);
+    return h('div', { role: 'dialog', 'aria-modal': true, 'aria-label': 'Share PDF', onClick: e => { if (e.target === e.currentTarget && !ps.busy) close(); }, style: { position: 'fixed', inset: 0, background: 'rgba(26,43,31,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 60, padding: 16 } },
+      h('div', { style: { background: '#ffffff', borderRadius: 20, padding: 22, width: '100%', maxWidth: 360, display: 'flex', flexDirection: 'column', gap: 10 } },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 } },
+          h('div', { style: { width: 40, height: 40, borderRadius: 12, background: '#eaf5ee', color: '#0f6b4b', display: 'flex', alignItems: 'center', justifyContent: 'center' } }, icon('file', 20)),
+          h('div', { style: { flex: 1, minWidth: 0 } },
+            h('div', { style: { fontWeight: 800, fontSize: 15, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, ps.title),
+            h('div', { style: { fontSize: 12, color: '#5f6b5a' } }, ps.busy ? 'Making PDF… / پی ڈی ایف بن رہی ہے' : ps.error ? 'Could not make the PDF. Use View / Print instead.' : 'PDF ready / پی ڈی ایف تیار ہے'))),
+        ps.busy ? h('div', { style: { height: 6, borderRadius: 3, background: '#ece8dc', overflow: 'hidden' } }, h('div', { className: 'pdf-progress', style: { height: '100%', width: '40%', background: '#0f6b4b', borderRadius: 3 } })) : null,
+        !ps.busy && ps.file && ps.canShare ? btn('Send PDF (WhatsApp…) / بھیجیں', send, true, { background: '#25D366' }) : null,
+        !ps.busy && ps.file ? btn('Download PDF / ڈاؤن لوڈ', () => downloadFile(ps.file), !ps.canShare) : null,
+        h('a', { href: viewUrl, target: '_blank', rel: 'noopener', style: { display: 'flex', alignItems: 'center', justifyContent: 'center', height: 48, borderRadius: 12, border: '1px solid #e3dfd0', color: '#1a2b1f', fontWeight: 700, fontSize: 14, textDecoration: 'none' } }, 'View / Print'),
+        btn(ps.busy ? 'Cancel' : 'Close', close, false, { border: 0, background: '#f4f1e6' }),
+      ));
+  }
+
   shareReceipt(r) {
     const amt = r.amountCollected != null ? r.amountCollected : (r.installment && r.installment.amount);
     const lines = [
@@ -8858,6 +8883,7 @@ export default class App extends React.Component {
         {this.state.editCustomerModal.open && this.renderEditCustomerModal()}
         {this.state.paymentModalOpen      && this.renderPaymentModal()}
         {this.state.receiptOpen           && this.renderReceipt()}
+        {this.state.pdfSheet              && this.renderPdfSheet()}
         {this.state.deletePlanModal.open  && this.renderDeleteModal()}
         {this.state.editPlanModal.open    && this.renderEditModal()}
         {this.state.pinModal.open         && this.renderPinModal()}
