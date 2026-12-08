@@ -6692,26 +6692,26 @@ export default class App extends React.Component {
             const hasOverdue = p.overdueCount > 0;
             const isPinned = this.isUdharPinned(p.name);
             const meta = this.getUdharMeta(p.name);
-            return h('div', { key: p.name, onClick: () => this.setState({ udharPerson: p.name }), style: { display: 'flex', alignItems: 'center', gap: 10, padding: '9px 14px', borderBottom: '1px solid #f0f2ee', cursor: 'pointer', background: '#fff' } },
-              h('div', { style: { width: 36, height: 36, borderRadius: 11, background: ac + '18', color: ac, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 13, flexShrink: 0 } }, initials(p.name)),
+            return h('div', { key: p.name, onClick: () => this.setState({ udharPerson: p.name }), style: { display: 'flex', alignItems: 'center', gap: 9, padding: '8px 14px', borderBottom: '1px solid #f0f2ee', cursor: 'pointer', background: '#fff' } },
+              h('div', { style: { width: 32, height: 32, borderRadius: 10, background: ac + '18', color: ac, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 11.5, flexShrink: 0 } }, initials(p.name)),
               h('div', { style: { flex: 1, minWidth: 0 } },
-                h('div', { style: { fontSize: 15, fontWeight: 600, color: '#16211c' } },
+                h('div', { style: { fontSize: 13, fontWeight: 600, color: '#16211c', lineHeight: 1.25 } },
                   isPinned ? '📌 ' : '',
                   p.name,
                 ),
-                h('div', { style: { fontSize: 12, fontWeight: 500, color: hasOverdue ? '#c0392b' : paymentWarning ? '#b45309' : '#9aa69f', marginTop: 2 } },
+                h('div', { style: { fontSize: 10.5, fontWeight: 500, color: hasOverdue ? '#c0392b' : paymentWarning ? '#b45309' : '#9aa69f', marginTop: 1 } },
                   hasOverdue ? '⚠ Overdue · ' : paymentWarning ? '⚠ ' : '',
                   actionSnippet || paymentLabel || daysLabel || (p.entries.length + (p.entries.length === 1 ? ' entry' : ' entries')),
                 ),
               ),
-              h('div', { style: { textAlign: 'right', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8 } },
+              h('div', { style: { textAlign: 'right', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 6 } },
                 p.balance !== 0
                   ? h('div', {},
-                      h('div', { className: 'round', style: { fontSize: 15, fontWeight: 800, color: isReceivable ? '#c0392b' : '#0f6b4f' } }, this.fmtPKR(Math.abs(p.balance))),
-                      h('div', { style: { fontSize: 11, fontWeight: 600, color: '#9aa69f', marginTop: 2 } }, isReceivable ? 'you gave' : 'you got'),
+                      h('div', { className: 'round', style: { fontSize: 13, fontWeight: 800, color: isReceivable ? '#c0392b' : '#0f6b4f', lineHeight: 1.25 } }, this.fmtPKR(Math.abs(p.balance))),
+                      h('div', { style: { fontSize: 9.5, fontWeight: 600, color: '#9aa69f', marginTop: 1 } }, isReceivable ? 'you gave' : 'you got'),
                     )
-                  : h('div', { style: { fontSize: 13, fontWeight: 600, color: '#0f6b4f' } }, '✓ Clear'),
-                h('button', { onClick: (e) => { e.stopPropagation(); this.deleteAllUdpiForPerson(p.name); }, style: { padding: '6px', borderRadius: 8, background: '#fef2f2', color: '#c0392b', border: 'none', cursor: 'pointer', fontSize: 12, lineHeight: 1, flexShrink: 0 } }, '✕'),
+                  : h('div', { style: { fontSize: 12, fontWeight: 600, color: '#0f6b4f' } }, '✓ Clear'),
+                h('button', { onClick: (e) => { e.stopPropagation(); this.deleteAllUdpiForPerson(p.name); }, style: { padding: '5px', borderRadius: 7, background: '#fef2f2', color: '#c0392b', border: 'none', cursor: 'pointer', fontSize: 10, lineHeight: 1, flexShrink: 0 } }, '✕'),
               ),
             );
           }),
