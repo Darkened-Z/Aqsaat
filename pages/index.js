@@ -8748,6 +8748,8 @@ export default class App extends React.Component {
           {this.renderUdpiModal()}
           {this.renderInvoiceModal()}
           {this.state.pinModal.open && this.renderPinModal()}
+          {this.state.pdfSheet && this.renderPdfSheet()}
+          {this.state.udharStatementModal && this.renderUdharStatementModal()}
           {this.state.staffConfirm && this.renderStaffConfirm()}
         </div>
       );
