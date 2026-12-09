@@ -495,10 +495,26 @@ export default class Devices extends React.Component {
     : null;
 
   checkInNow = async (d) => {
+    const before = d.lastCheckin || '';
     const resp = await this.api('POST', { deviceId: d.id, action: 'checkin' });
     if (!resp.ok) { alert((await resp.json()).error || 'failed'); return; }
-    alert('Sent. The phone checks in within a minute if it has internet — any pending app update starts then.');
-    setTimeout(this.load, 30000);
+    // A push only lands if the phone is online. Watching for the check-in is the
+    // fastest way to tell the shop the phone is offline (and possibly SIM-locked).
+    const deadline = Date.now() + 90000;
+    let fresh = d;
+    while (Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 15000));
+      await this.load();
+      const cur = (this.state.devices || []).find(x => x.id === d.id);
+      if (cur && cur.lastCheckin && cur.lastCheckin !== before) { fresh = cur; break; }
+    }
+    if (fresh.lastCheckin && fresh.lastCheckin !== before) {
+      alert(this.simPending(fresh)
+        ? 'Phone answered. It reports a different SIM - press "Accept new SIM" below.'
+        : 'Phone answered. Nothing pending.');
+      return;
+    }
+    alert('No answer from the phone after 90 seconds - it has no internet right now.\n\nUnlock it with the offline code (Temporary unlock -> Show code), connect it to WiFi, then press Check in now again. If it is SIM-locked it will stay locked until it can check in.');
   };
 
   rename = (d) => {
@@ -523,7 +539,7 @@ export default class Devices extends React.Component {
     const mono = { fontFamily: 'ui-monospace,Consolas,monospace', fontSize: 12.5 };
     let state;
     if (!cur && !info) state = <span style={{ color: C.mut }}>Waiting for app v1.9+</span>;
-    else if (d.simChangedAt) state = <span style={{ color: C.red, fontWeight: 600 }}>Changed{cur && cur.absent ? ' — no SIM in phone' : ''}<div style={{ fontSize: 11.5, fontWeight: 400, color: C.mut }}>since {new Date(d.simChangedAt).toLocaleString()}</div></span>;
+    else if (this.simPending(d)) state = <span style={{ color: C.red, fontWeight: 600 }}>Changed{cur && cur.absent ? ' — no SIM in phone' : ''}<div style={{ fontSize: 11.5, fontWeight: 400, color: C.mut }}>{d.simChangedAt ? 'since ' + new Date(d.simChangedAt).toLocaleString() : 'seen ' + new Date(d.lastCheckin).toLocaleString()}</div></span>;
     else if (!base.length) state = <span style={{ color: C.amber }}>No SIM registered yet</span>;
     else state = <span style={{ color: C.green }}>Original SIM</span>;
     const slots = (cur && cur.slots) || [];
@@ -551,9 +567,10 @@ export default class Devices extends React.Component {
     const modeTxt = { lock: 'Locks phone', alert: 'Alert only', off: 'Off' }[d.simMode] || d.simMode;
     return [
       field('SIM', state),
+      this.simUnconfirmed(d) ? field('SIM check', <span style={{ color: C.amber }}>Phone silent since {new Date(d.lastCheckin).toLocaleString()} - it may already be SIM-locked offline. Press "Check in now".</span>) : null,
       field('SIM lock', d.simMode === 'lock' && d.lockMode === 'force_unlock' ? modeTxt + ' (alert only while unlocked)' : modeTxt),
       base.length ? field('Registered', simList(base)) : null,
-      d.simChangedAt && slots.length ? field('In phone now', simList(slots.map(x => x.iccid).filter(Boolean))) : null,
+      this.simPending(d) && slots.length ? field('In phone now', simList(slots.map(x => x.iccid).filter(Boolean))) : null,
       info ? field('FRP', !info.frpSupported ? <span style={{ color: C.amber }}>Not supported (needs Android 11+)</span>
         : info.frpIds ? <span style={{ color: C.green }}>Armed · {info.frpIds.split(',').length} account{info.frpIds.includes(',') ? 's' : ''}</span>
         : <span style={{ color: C.red }}>Not armed — set the shop account above</span>) : null,
@@ -642,6 +659,18 @@ export default class Devices extends React.Component {
     return { c: C.red, t: `No check-in for ${rel(min)} — app may be removed` };
   };
 
+  // A SIM change the shop still has to accept: either the server flagged one, or the
+  // phone's last report already disagrees with the registered SIM.
+  simPending = (d) => !!(d.simChangedAt || d.simMismatch);
+
+  // The phone missed a heartbeat, so its last SIM report is stale. It locks itself
+  // offline (SimGuard) without ever telling the server, so the panel stays silent.
+  simUnconfirmed = (d) => {
+    if (!d.claimed || d.status === 'deleted' || (d.simMode || 'lock') !== 'lock' || !d.lastCheckin) return false;
+    const mins = (Date.now() - new Date(d.lastCheckin).getTime()) / 60000;
+    return mins > Math.max(45, (d.checkinMins || 360) * 1.5);
+  };
+
   // Collapsed row: only what needs the owner's attention.
   rowFlags = (d) => {
     const f = [];
@@ -649,15 +678,16 @@ export default class Devices extends React.Component {
     if (d.status === 'lost') f.push([C.red, 'Lost']);
     else if (d.status === 'released') f.push([C.ink, 'Released']);
     else if (d.status !== 'deleted') {
-      if (d.current === 'lock') f.push([C.red, 'Locked']);
+      if (d.current === 'lock') f.push([C.red, this.simPending(d) ? 'Locked (SIM)' : d.lockMode === 'force_lock' ? 'Locked by shop' : 'Locked']);
       else if (d.current === 'warn') f.push([C.amber, 'Warning']);
       if (d.lockMode === 'force_unlock') f.push([C.mut, 'Unlocked by shop']);
       if (d.unlockUntil) f.push([C.amber, 'Temp unlock']);
-      if (d.simChangedAt) f.push([C.red, 'SIM changed']);
+      if (this.simPending(d)) f.push([C.red, 'SIM changed']);
       if (d.callMode === 'shop_only') f.push([C.amber, 'Shop-only calls']);
       if ((d.commands || []).length) f.push([C.mut, 'Fix pending']);
       if (!d.claimed) f.push([C.mut, 'Not set up']);
       else if (d.lastCheckin && Date.now() - new Date(d.lastCheckin).getTime() > 13 * 3600000) f.push([C.amber, 'Quiet']);
+      else if (this.simUnconfirmed(d)) f.push([C.amber, 'SIM not confirmed']);
     }
     return { flags: f, outdated: !!(d.appVersion && latest && d.appVersion < latest) };
   };
@@ -1019,7 +1049,7 @@ export default class Devices extends React.Component {
                         <option value="alert">📶 SIM: alert only</option>
                         <option value="off">📶 SIM: off</option>
                       </select>
-                      {d.simChangedAt ? btn('✅ Accept new SIM', '', () => this.act(d.id, 'simaccept', 'Register the SIM now in this phone as its own? The SIM lock will then protect the NEW SIM.')) : null}
+                      {this.simPending(d) ? btn('✅ Accept new SIM', '', () => this.act(d.id, 'simaccept', 'Register the SIM now in this phone as its own? The SIM lock will then protect the NEW SIM.')) : null}
                       {(d.status === 'released' || d.status === 'lost') ? btn('▶️ Activate', '', () => this.act(d.id, 'active', 'Bring this phone back to Active (auto-lock on overdue)?')) : null}
                       <span style={{ flex: 1 }} />
                       {btn('⚠️ Mark lost', 'danger', () => this.act(d.id, 'lost', 'Mark this phone as LOST/STOLEN? It will lock on next check-in.'))}

@@ -2,9 +2,10 @@ import { supabaseAdmin, SHOP_ID } from '../../../lib/serverAuth';
 import { requireModule } from '../../../lib/staff';
 import { evaluate, unlockCode, UNLOCK_CODE_KINDS, LATEST_APP_VERSION } from '../../../lib/deviceLock';
 import { pokeDevices } from '../../../lib/fcm';
-import { SIM_MODES, simLabels, cleanSimNumber } from '../../../lib/simLock';
+import { SIM_MODES, simLabels, cleanSimNumber, simChanged } from '../../../lib/simLock';
 import { newCommand, pending } from '../../../lib/deviceCommands';
 import { lockCoverage } from '../../../lib/lockCoverage';
+import { checkinMinutes } from '../../../lib/lockPro';
 
 // Owner-only. GET lists devices with live status + today's unlock code.
 // POST applies an action to one device.
@@ -39,7 +40,12 @@ export default async function handler(req, res) {
       planId: dev.plan_id, customerId: dev.customer_id,
       appVersion: dev.app_version, locPerm: dev.loc_perm, instant: !!dev.push_token,
       simMode: dev.sim_mode || 'lock', simBaseline: dev.sim_baseline || [], simCurrent: dev.sim_current || null,
-      simChangedAt: dev.sim_changed_at, simLabels: dev.sim_labels || {}, info: dev.device_info || null, infoAt: dev.info_at, commands: dev.commands || [],
+      simChangedAt: dev.sim_changed_at,
+      // Truth from the stored report, not only the timestamp: a change is pending
+      // whenever the SIM in the phone now doesn't match the registered one.
+      simMismatch: simChanged(dev.sim_baseline, dev.sim_current) === true,
+      checkinMins: checkinMinutes(dev),
+      simLabels: dev.sim_labels || {}, info: dev.device_info || null, infoAt: dev.info_at, commands: dev.commands || [],
     }));
     return res.json({ devices: list, latestVersion: LATEST_APP_VERSION, coverage: lockCoverage(d, devices || []) });
   }
