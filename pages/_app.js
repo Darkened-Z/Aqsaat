@@ -1,12 +1,13 @@
 import '../styles/globals.css';
-import { installSlowFetch } from '../lib/slow';
+import { installSlowFetch, installSlowTap } from '../lib/slow';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
 
 // [SLOW-TESTING] Covers public pages (portal, pay) that don't import the Supabase
-// client. No-op in production unless ?slow= or NEXT_PUBLIC_SLOW_MS is set.
+// client. On by default; disable with ?slow=0&slowTap=0 or the env vars.
 installSlowFetch();
+installSlowTap();
 
 // Phone scaling is computed by the inline script in _document (before first paint);
 // this keeps next/head from putting the default viewport back.

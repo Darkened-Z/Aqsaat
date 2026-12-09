@@ -1,81 +1,88 @@
 # Slow-testing mode
 
-Artificial latency so we can test the app on a slow shop connection (loading
-states, timeouts, offline fallbacks, sync retries). It does not change any data
-or business logic — it only waits before each network request.
+Artificial latency so we can test the app on a slow shop phone/connection
+(loading states, timeouts, offline fallbacks, sync retries). It only adds delay —
+no data or business logic changes.
 
-## How it works
+## Two knobs (both ON by default in every build)
 
-`lib/slow.js` patches `window.fetch` once per page load with a fixed delay.
-Because everything goes through `fetch`, this covers:
+| Knob | Default | What it does |
+| --- | --- | --- |
+| Network | **1000 ms** | Waits before every `fetch` (API + Supabase + auth). |
+| Tap | **400 ms** | Synchronously freezes the main thread on every click, like a slow CPU. |
 
-- `this.apiFetch('/api/...')` calls in `pages/index.js`
-- direct `supabase.from(...).select/update` calls (the Supabase client uses `fetch`)
-- auth/session calls (`getSessionSafe`)
-- public pages (`/portal`, `/pay/[token]`) via the `pages/_app.js` hook
+Taps are stalled **synchronously** on purpose: browsers only allow
+`window.open`, `navigator.clipboard` and `a.click()` downloads during the real
+gesture, so a delayed callback would break WhatsApp/popups. A synchronous stall
+keeps the gesture valid while still making the UI visibly lag.
 
-Wired in at two points (both idempotent, both no-op on the server):
-
-- `lib/supabase.js` — before `createClient` captures global `fetch`
-- `pages/_app.js` — covers pages that don't import the Supabase client
-
-## Turn it on / off
+## Turn on / off
 
 Checked once per page load, highest priority first:
 
 | How | Value | Notes |
 | --- | --- | --- |
-| URL | `?slow=1500` | Any page, any environment. `?slow=0` forces off. |
-| Env | `NEXT_PUBLIC_SLOW_MS=1500` | Needs a rebuild. Put in `.env.local`. |
-| Dev default | `1000` ms | `next dev` only, when nothing above is set. |
-| Production | `0` ms | Fast unless the URL/env turns it on. |
+| URL | `?slow=1500` | +1.5s per request |
+| URL | `?slowTap=400` | 400ms tap freeze |
+| URL | `?slow=0` / `?slowTap=0` | disable that knob |
+| Env | `NEXT_PUBLIC_SLOW_MS=0` | turn network delay off |
+| Env | `NEXT_PUBLIC_SLOW_TAP_MS=0` | turn tap freeze off |
+| Default | `1000` / `400` | applied when no URL/env value is given (dev **and** production) |
 
-Example: `http://localhost:3000/?slow=2500` — every request waits 2.5s.
+Example: `https://aqsaat.vercel.app/` is already slow. To make it slower:
+`?slow=2500&slowTap=800`. To make it fast: `?slow=0&slowTap=0`.
 
-Only **network requests** are slowed. Modal/tab toggles have no network hop and
-stay instant, which is intentional — that is how a real slow connection behaves.
+### Kill switch for production
 
-## Server-side latency (optional)
+Set `NEXT_PUBLIC_SLOW_MS=0` **and** `NEXT_PUBLIC_SLOW_TAP_MS=0` in Vercel →
+Settings → Environment Variables, then redeploy. That restores full speed
+without touching code.
 
-For flows that don't run this browser bundle (e.g. Android device-lock API
-calls), wrap a handler with `slowApi` from `lib/slow.js` and set `SLOW_API_MS`:
+## How it works
 
-```js
-import { slowApi } from '../../lib/slow';
-export default slowApi(async function handler(req, res) { ... });
-```
+`lib/slow.js`:
 
-Not applied anywhere by default so production stays untouched.
+- `installSlowFetch()` patches `window.fetch` with a `setTimeout` delay. Covers
+  `apiFetch`, direct Supabase calls, auth/session, and public pages.
+- `installSlowTap()` wraps `addEventListener('click')` so each click busy-waits
+  once (tracked per event) before the handler runs. This delays React's delegated
+  handler, so every button/tab/modal feels slow.
+
+Wired at two earliest client points (idempotent, no-op on the server):
+
+- `lib/supabase.js` — before `createClient` captures global `fetch`
+- `pages/_app.js` — public pages (`/portal`, `/pay/[token]`)
+
+Note: the app is local-first — saves update in-memory state and sync to Supabase
+in the background (debounced). The tap freeze is what makes those local actions
+feel slow; the network delay is what makes loads/syncs slow.
 
 ## To restore full speed
 
-1. Set `?slow=0`, or delete `NEXT_PUBLIC_SLOW_MS` from `.env.local`, then rebuild.
-2. To remove the harness entirely: delete `lib/slow.js`, remove the
-   `installSlowFetch` import/call in `lib/supabase.js` and `pages/_app.js`.
-3. Search for `[SLOW-TESTING]` to find every injected wait.
+1. Fastest: `?slow=0&slowTap=0`.
+2. Live-wide: set `NEXT_PUBLIC_SLOW_MS=0` + `NEXT_PUBLIC_SLOW_TAP_MS=0` in
+   Vercel and redeploy.
+3. Remove the harness entirely: delete `lib/slow.js`, remove the `installSlow*`
+   imports/calls in `lib/supabase.js` and `pages/_app.js`.
+4. Search for `[SLOW-TESTING]` to find every injected wait.
 
 ## Real slow spots to fix later
 
-The artificial delay makes these real hotspots obvious. These are genuine
-optimization targets, not part of the test harness:
+The delay makes these genuine hotspots obvious:
 
 - **Full-shop blob sync.** `pushToSupabase` (`pages/index.js`) writes the entire
   `{customers, products, plans, settings, ledger, ...}` JSON on every edit, and
   does a compare-and-swap loop of up to **4 read+write round trips**. On big
-  shops / slow links this is the main source of lag. Consider per-row tables or
-  a change-log delta instead of rewriting the whole blob.
+  shops / slow links this is the main real lag. Consider per-row tables or a
+  delta change-log.
 - **Realtime re-fetch.** Any `shops` change triggers `_applyCloudData`, re-merging
-  the whole blob. Fine at small sizes, expensive as the shop grows.
-- **Read retry budget.** `initSupabaseSync` does 4 retries with backoff inside a
-  16s timeout. On a very slow link the app drops to "offline" before the read
-  finishes — worth tuning once real timings are known.
+  the whole blob. Fine small, expensive as the shop grows.
+- **Read retry budget.** `initSupabaseSync` retries 4x with backoff inside a 16s
+  timeout; a very slow link drops to "offline" before the read finishes.
 - **One giant `index.js`.** ~6,600 lines, single route bundle. More `dynamic()`
-  splitting (like the existing panels) would cut first-load time.
+  splitting (like the existing panels) cuts first-load time.
 - **PDF / agreement generation** (`lib/htmlPdf.js`, html2canvas + jsPDF) runs on
-  the main thread; large agreements can jank. Consider offloading to a worker.
-- **localStorage image previews.** Base64 previews (`toDataURL`) can push the
-  ~5MB localStorage cap; watch for eviction on low-end phones.
-- **WhatsApp automation** polling loops add background load on the same device.
-
-Use `?slow=` while working on these so improvements are visible as measurable
-load-time drops.
+  the main thread; large agreements can jank.
+- **localStorage image previews.** Base64 previews (`toDataURL`) can hit the
+  ~5MB cap on low-end phones.
+- **WhatsApp automation** polling adds background load on the same device.
