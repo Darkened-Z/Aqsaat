@@ -9,12 +9,12 @@ no data or business logic changes.
 | Knob | Default | What it does |
 | --- | --- | --- |
 | Network | **1000 ms** | Waits before every `fetch` (API + Supabase + auth). |
-| Tap | **3000 ms** | Synchronously freezes the main thread on every click, like a slow CPU. |
+| Tap | **3000 ms** | Shows an opaque "Loading…" screen for 3s on every real tap. |
 
-Taps are stalled **synchronously** on purpose: browsers only allow
-`window.open`, `navigator.clipboard` and `a.click()` downloads during the real
-gesture, so a delayed callback would break WhatsApp/popups. A synchronous stall
-keeps the gesture valid while still making the UI visibly lag.
+The tap overlay is deliberately a screen **over** the app, not a blocked handler:
+the tapped action still runs immediately underneath, so `window.open`
+(WhatsApp), `navigator.clipboard` and `a.click()` downloads keep working. Each
+section simply looks like it took the configured time to load.
 
 ## Turn on / off
 
@@ -23,10 +23,10 @@ Checked once per page load, highest priority first:
 | How | Value | Notes |
 | --- | --- | --- |
 | URL | `?slow=1500` | +1.5s per request |
-| URL | `?slowTap=3000` | 3000ms tap freeze |
+| URL | `?slowTap=3000` | 3000ms loading overlay per tap |
 | URL | `?slow=0` / `?slowTap=0` | disable that knob |
 | Env | `NEXT_PUBLIC_SLOW_MS=0` | turn network delay off |
-| Env | `NEXT_PUBLIC_SLOW_TAP_MS=0` | turn tap freeze off |
+| Env | `NEXT_PUBLIC_SLOW_TAP_MS=0` | turn tap overlay off |
 | Default | `1000` / `3000` | applied when no URL/env value is given (dev **and** production) |
 
 Example: `https://aqsaat.vercel.app/` is already slow. To make it slower:
@@ -44,9 +44,9 @@ without touching code.
 
 - `installSlowFetch()` patches `window.fetch` with a `setTimeout` delay. Covers
   `apiFetch`, direct Supabase calls, auth/session, and public pages.
-- `installSlowTap()` wraps `addEventListener('click')` so each click busy-waits
-  once (tracked per event) before the handler runs. This delays React's delegated
-  handler, so every button/tab/modal feels slow.
+- `installSlowTap()` listens for real (`isTrusted`) clicks and shows an opaque
+  full-screen "Loading…" overlay for the configured time. The handler still runs
+  underneath; the overlay just hides the result until the wait ends.
 
 Wired at two earliest client points (idempotent, no-op on the server):
 
@@ -54,7 +54,7 @@ Wired at two earliest client points (idempotent, no-op on the server):
 - `pages/_app.js` — public pages (`/portal`, `/pay/[token]`)
 
 Note: the app is local-first — saves update in-memory state and sync to Supabase
-in the background (debounced). The tap freeze is what makes those local actions
+in the background (debounced). The tap overlay is what makes those local actions
 feel slow; the network delay is what makes loads/syncs slow.
 
 ## To restore full speed
