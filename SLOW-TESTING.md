@@ -9,7 +9,7 @@ no data or business logic changes.
 | Knob | Default | What it does |
 | --- | --- | --- |
 | Network | **1000 ms** | Waits before every `fetch` (API + Supabase + auth). |
-| Tap | **400 ms** | Synchronously freezes the main thread on every click, like a slow CPU. |
+| Tap | **3000 ms** | Synchronously freezes the main thread on every click, like a slow CPU. |
 
 Taps are stalled **synchronously** on purpose: browsers only allow
 `window.open`, `navigator.clipboard` and `a.click()` downloads during the real
@@ -23,11 +23,11 @@ Checked once per page load, highest priority first:
 | How | Value | Notes |
 | --- | --- | --- |
 | URL | `?slow=1500` | +1.5s per request |
-| URL | `?slowTap=400` | 400ms tap freeze |
+| URL | `?slowTap=3000` | 3000ms tap freeze |
 | URL | `?slow=0` / `?slowTap=0` | disable that knob |
 | Env | `NEXT_PUBLIC_SLOW_MS=0` | turn network delay off |
 | Env | `NEXT_PUBLIC_SLOW_TAP_MS=0` | turn tap freeze off |
-| Default | `1000` / `400` | applied when no URL/env value is given (dev **and** production) |
+| Default | `1000` / `3000` | applied when no URL/env value is given (dev **and** production) |
 
 Example: `https://aqsaat.vercel.app/` is already slow. To make it slower:
 `?slow=2500&slowTap=800`. To make it fast: `?slow=0&slowTap=0`.
