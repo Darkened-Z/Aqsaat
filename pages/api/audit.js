@@ -14,6 +14,19 @@ export default async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
   const me = await requireModule(req, res, 'audit');
   if (!me) return;
+
+  // Time-on-app: active seconds per login per day (newest first).
+  if (req.query.usage) {
+    let uq = supabaseAdmin.from('app_usage').select('day, actor, role, seconds, first_seen, last_seen')
+      .eq('shop_id', SHOP_ID).order('day', { ascending: false }).limit(400);
+    if (req.query.actor) uq = uq.eq('actor', req.query.actor);
+    if (req.query.from) uq = uq.gte('day', String(req.query.from).slice(0, 10));
+    if (req.query.to) uq = uq.lte('day', String(req.query.to).slice(0, 10));
+    const { data, error } = await uq;
+    if (error) return res.status(500).json({ error: error.message });
+    return res.json({ usage: data || [] });
+  }
+
   const { actor, action, from, to, q } = req.query;
   let qb = supabaseAdmin.from('audit_log').select('*').eq('shop_id', SHOP_ID).order('at', { ascending: false }).limit(300);
   if (actor) qb = qb.eq('actor', actor);

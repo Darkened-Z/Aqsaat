@@ -266,7 +266,8 @@ export default class App extends React.Component {
     }).catch(() => {});
     this._onVisibility = () => {
       // Realtime keeps an open tab current; only refetch after a real absence.
-      if (document.visibilityState === 'hidden') { this._hiddenAt = Date.now(); return; }
+      if (document.visibilityState === 'hidden') { this._hiddenAt = Date.now(); this._beat(); return; }
+      this._hbLast = Date.now();   // don't count time the tab spent hidden
       const ownerLock = this.state.savedPin && !this._pinSkip && !this._isStaff();
       if ((ownerLock || this._staffPinLen()) && this._hiddenAt && Date.now() - this._hiddenAt > 5 * 60000) { this._pinUnlocked = false; this.setState({ pinLocked: true, enteredPin: '', pinLockError: false }); }
       if (Date.now() - (this._hiddenAt || 0) > 60000) this._refetchCloud();
@@ -338,6 +339,7 @@ export default class App extends React.Component {
     if (this._onOnline) window.removeEventListener('online', this._onOnline);
     if (this._onOffline) window.removeEventListener('offline', this._onOffline);
     if (this._onKeydown) window.removeEventListener('keydown', this._onKeydown);
+    if (this._hbTimer) { clearInterval(this._hbTimer); this._hbTimer = null; }
   }
 
   initAuth = async () => {
@@ -364,6 +366,7 @@ export default class App extends React.Component {
 
   startSession = (user) => {
     this.setState({ authUser: user }, () => this.initSupabaseSync());
+    this._startHeartbeat();
     this.apiFetch('/api/staff/me').then(r => {
       // The server no longer accepts this login (signed out elsewhere, password changed,
       // disabled): back to the login screen instead of an app that can't save.
@@ -394,6 +397,24 @@ export default class App extends React.Component {
     } catch (e) {}
     this.setState({ loginBusy: false });
     this.startSession(data.user);
+  };
+
+  // Active-time tracking. One beat a minute while the tab is in front reports the
+  // seconds since the last beat; the server caps each one, so a hidden/asleep tab
+  // can't inflate the total. Demo mode and agents (own app) are not tracked.
+  _startHeartbeat = () => {
+    if (this._isDemo || this._hbTimer) return;
+    this._hbLast = Date.now();
+    this._hbTimer = setInterval(() => this._beat(), 60000);
+  };
+  _beat = () => {
+    if (this._isDemo || !this.state.authUser || !this._hbLast) return;
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    const seconds = Math.round((Date.now() - this._hbLast) / 1000);
+    this._hbLast = Date.now();
+    if (seconds <= 0) return;
+    this.apiFetch('/api/staff/heartbeat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seconds }) }).catch(() => {});
   };
 
   signOut = async () => {
