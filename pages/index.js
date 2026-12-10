@@ -10,6 +10,7 @@ import { MODULE_KEYS, moduleOfRoute } from '../lib/modules';
 import { LoginCard, NewLoginFields, EditLoginFields, newLogin, ROLE_LABEL } from '../lib/ui/StaffLogin';
 import { Icon, icon } from '../lib/ui/icons';
 import { htmlToPdfFile, canShareFile, downloadFile, safeFileName } from '../lib/htmlPdf';
+import { planSlipHtml, udharSlipHtml, receiptSlipHtml, DEFAULT_TAGLINE } from '../lib/slip';
 const AuditPanel = dynamic(() => import('./audit').then(m => m.Audit), { ssr: false, loading: panelLoading });
 const RecoveryPanel = dynamic(() => import('./recovery').then(m => m.Recovery), { ssr: false, loading: panelLoading });
 const AutomationPanel = dynamic(() => import('./automation').then(m => m.Automation), { ssr: false, loading: panelLoading });
@@ -3550,6 +3551,7 @@ export default class App extends React.Component {
           : h('div', {}),
         h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
           h('button', { onClick: () => this.openEditPlan(pl.id), 'aria-label': 'Edit plan', title: 'Edit plan', style: { background: '#eaf5ee', color: '#0f6b4b', width: 38, height: 38, borderRadius: 10, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' } }, icon('edit', 17)),
+          h('button', { onClick: () => this.openPlanSlip(pl.id), title: 'Installment slip (PDF)', 'aria-label': 'Installment slip', style: { background: '#f4f1e6', color: '#1a2b1f', height: 38, padding: '0 12px', borderRadius: 10, fontSize: 12.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 } }, '🧾 Slip'),
           h('a', { href: '/agreement?plan=' + encodeURIComponent(pl.id), title: pl.agreement && pl.agreement.signedAt ? 'Agreement signed' : 'Installment agreement', 'aria-label': 'Installment agreement', style: { background: pl.agreement && pl.agreement.signedAt ? '#eaf5ee' : '#f4f1e6', color: '#0f6b4b', width: 38, height: 38, borderRadius: 10, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none' } }, icon(pl.agreement && pl.agreement.signedAt ? 'fileCheck' : 'file', 17)),
           h('button', { onClick: () => this.openDeletePlan(pl.id), 'aria-label': 'Delete plan', title: 'Delete plan', style: { background: '#fdecea', color: '#a4362b', width: 38, height: 38, borderRadius: 10, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' } }, icon('trash', 17)),
           h('button', { onClick: () => this.toggleLateFeePanel(pl.id), title: 'Late fee settings', 'aria-label': 'Late fee settings', style: { background: this.state.lateFeePanel === pl.id ? '#fef3c7' : '#f4f1e6', color: '#a26a10', width: 38, height: 38, borderRadius: 10, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' } }, icon('sliders', 17)),
@@ -4658,6 +4660,27 @@ export default class App extends React.Component {
         row('Currency', 'کرنسی', 'Pakistani Rupee (Rs)'),
       ]),
       h('div', { style: { height: 16 } }),
+      (() => {
+        const slip = st.slip || {};
+        const contacts = [0, 1, 2].map(i => (Array.isArray(slip.contacts) ? slip.contacts : this._slipShop().contacts)[i] || { role: '', name: '', phone: '' });
+        const setSlip = (patch) => setS('slip', { tagline: slip.tagline || '', address: slip.address || '', contacts, ...patch, updatedAt: new Date().toISOString() });
+        const setContact = (i, k, v) => setSlip({ contacts: contacts.map((c, j) => (j === i ? { ...c, [k]: v } : c)) });
+        const cell = { ...inpText, width: '100%', minWidth: 0 };
+        const sample = this.activePlans()[0];
+        return this.card([
+          h('div', { key: 'h', style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 2 } },
+            h('div', { style: { fontSize: 16, fontWeight: 700 } }, 'Slip header ', h('span', { className: 'ur', style: { fontSize: 13, fontWeight: 400, color: '#7a7663' } }, 'پرچی')),
+            sample ? h('button', { onClick: () => this.openPlanSlip(sample.id), style: { padding: '7px 12px', borderRadius: 8, background: '#f4f1e6', fontSize: 12, fontWeight: 700 } }, '🧾 Preview') : null),
+          h('div', { key: 's', style: { fontSize: 12, color: '#7a7663', marginBottom: 4 } }, 'Printed at the top of installment slips, Udhar slips and payment receipts.'),
+          row('Tagline', 'ٹیگ لائن', h('input', { value: slip.tagline || '', onChange: e => setSlip({ tagline: e.target.value }), placeholder: DEFAULT_TAGLINE, style: inpText })),
+          row('Address', 'پتہ', h('input', { value: slip.address || '', onChange: e => setSlip({ address: e.target.value }), placeholder: st.city || 'Shop address', style: inpText })),
+          ...contacts.map((c, i) => h('div', { key: 'c' + i, style: { display: 'grid', gridTemplateColumns: '1fr 1.3fr 1fr', gap: 6, padding: '10px 0', borderTop: '1px solid #f2eee2' } },
+            h('input', { value: c.role || '', onChange: e => setContact(i, 'role', e.target.value), placeholder: ['Proprietor', 'General Manager', 'Manager'][i], 'aria-label': 'Role ' + (i + 1), style: cell }),
+            h('input', { value: c.name || '', onChange: e => setContact(i, 'name', e.target.value), placeholder: 'Name', 'aria-label': 'Name ' + (i + 1), style: cell }),
+            h('input', { value: c.phone || '', onChange: e => setContact(i, 'phone', e.target.value.replace(/[^0-9+ -]/g, '')), placeholder: '03XX-XXXXXXX', inputMode: 'tel', 'aria-label': 'Phone ' + (i + 1), style: cell }))),
+        ]);
+      })(),
+      h('div', { style: { height: 16 } }),
       this.card([
         h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 } },
           h('div', {},
@@ -5499,6 +5522,7 @@ export default class App extends React.Component {
             h('div', { className: 'mono', style: { fontWeight: 700, fontSize: 13, color: isLent ? '#b91c1c' : '#3b82f6', flexShrink: 0 } }, this.fmtPKR(u.amount)),
             h('div', { style: { display: 'flex', gap: 4, flexShrink: 0 } },
               h('button', { onClick: () => this.markUdpiReturned(u.id), style: { padding: '4px 8px', borderRadius: 6, background: '#eaf5ee', color: '#0f6b4b', fontSize: 11, fontWeight: 600 } }, '✅'),
+              h('button', { onClick: () => this.openUdharSlip(u.id), title: 'Slip (PDF)', 'aria-label': 'Udhar slip', style: { padding: '4px 8px', borderRadius: 6, background: '#f4f1e6', fontSize: 11, fontWeight: 600 } }, '🧾'),
               h('button', { onClick: () => this.openUdpiModal(u.id), style: { padding: '4px 8px', borderRadius: 6, background: '#f4f1e6', fontSize: 11, fontWeight: 600 } }, '✏'),
               h('button', { onClick: () => this.deleteUdpiEntry(u.id), style: { padding: '4px 8px', borderRadius: 6, background: '#fef2f2', color: '#b91c1c', fontSize: 11, fontWeight: 600 } }, '✕'),
             ),
@@ -6973,6 +6997,7 @@ export default class App extends React.Component {
                 ),
                 h('div', { style: { display: 'flex', flexDirection: 'column', gap: 3, flexShrink: 0 } },
                   !u.returned ? h('button', { onClick: (e) => { e.stopPropagation(); this.markUdpiReturned(u.id); }, title: 'Settle amount', style: { padding: '4px 7px', borderRadius: 6, background: '#e8f5e9', color: '#0f6b4f', fontSize: 10, fontWeight: 700, border: 'none' } }, '₹') : null,
+                  h('button', { onClick: (e) => { e.stopPropagation(); this.openUdharSlip(u.id); }, title: 'Slip (PDF)', 'aria-label': 'Udhar slip', style: { padding: '4px 7px', borderRadius: 6, background: '#e6eae5', color: '#16211c', fontSize: 10, fontWeight: 700, border: 'none' } }, '🧾'),
                   h('button', { onClick: (e) => { e.stopPropagation(); this.openUdpiModal(u.id); }, title: 'Edit', style: { padding: '4px 7px', borderRadius: 6, background: '#e6eae5', color: '#16211c', fontSize: 10, fontWeight: 700, border: 'none' } }, '✎'),
                   h('button', { onClick: (e) => { e.stopPropagation(); this.deleteUdpiEntry(u.id); }, title: 'Delete', style: { padding: '4px 7px', borderRadius: 6, background: '#fef2f2', color: '#c0392b', fontSize: 10, fontWeight: 700, border: 'none' } }, '🗑'),
                 ),
@@ -8166,6 +8191,96 @@ export default class App extends React.Component {
 
   // Statements and reports: build a real PDF, then let the user send it
   // (phone share sheet → WhatsApp), download it, or view/print the page.
+  _slipShop = () => {
+    const st = this.state.settings || {};
+    const slip = st.slip || {};
+    const fallback = [{ role: 'Proprietor', name: st.ownerName || '', phone: st.shopPhone || '' }];
+    return {
+      name: (st.businessName || '').trim() || st.shopName || 'Installment Manager',
+      tagline: slip.tagline || DEFAULT_TAGLINE,
+      address: slip.address || st.city || '',
+      contacts: Array.isArray(slip.contacts) ? slip.contacts : fallback,
+      logoUrl: window.location.origin + '/logo-mark-white.svg',
+    };
+  };
+  _slipStamp = () => new Date().toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+  openPlanSlip = (planId) => {
+    const pl = this.state.plans.find(x => x.id === planId);
+    if (!pl) return;
+    const c = this._planCustomer(pl);
+    const p = this._planProduct(pl);
+    const st = this.planStats(pl);
+    const cat = p.category || '';
+    const unit = (p.units || []).find(u => u && !u._deleted && u.planId === pl.id) || {};
+    const sched = (pl.schedule || []).filter(Boolean).slice().sort((a, b) => a.n - b.n);
+    const g = c.guarantor || {};
+    const brand = p.brand && !String(p.name || '').toLowerCase().includes(String(p.brand).toLowerCase()) ? p.brand + ' ' : '';
+    const no = pl.voucherNo || pl.id;
+    const html = planSlipHtml({
+      shop: this._slipShop(),
+      no, date: this._planCreatedStr(pl), status: pl.status === 'completed' ? 'completed' : st.overdue.length ? 'overdue' : 'active',
+      customer: { name: c.name, nameUr: c.nameUr, fatherName: c.fatherName, cnic: c.cnic, phone: c.phone, address: [c.address, c.area, c.city].filter(Boolean).join(', ') },
+      itemType: cat === 'Mobile' ? 'mobile' : cat === 'Car' ? 'car' : (cat === 'Motorcycle' || cat === 'Bike') ? 'bike' : 'other',
+      otherLabel: cat,
+      kind: cat === 'Mobile' || cat === 'Tablet' ? 'phone' : this.isVehicleCat(cat) ? 'vehicle' : 'other',
+      desc: brand + (p.name || ''), qty: 1, rate: pl.total,
+      ids: { imei1: pl.imei || unit.imei || '', imei2: unit.imei2 || '', serial: pl.serialNo || unit.serial || '', chassis: pl.chassisNo || '', engine: pl.engineNo || '' },
+      plan: {
+        totalBill: st.total, advance: pl.down || 0, balance: st.total - (pl.down || 0),
+        count: sched.length, each: pl.monthly || (sched[0] && sched[0].amount) || 0,
+        every: pl.frequency === 'days' ? this._freqDays(pl.frequencyDays) + ' days' : 'Monthly',
+        firstDue: sched[0] && sched[0].dueDate, nextDue: st.next && st.next.dueDate,
+        paid: st.paidAmount, paidCount: st.paid.length, remaining: st.remaining,
+      },
+      schedule: sched.map(s => ({ ...s, late: !s.paid && this.dayDiff(s.dueDate) < 0 })),
+      guarantor: { name: g.name, phone: g.phone, cnic: g.cnic },
+      soldBy: pl.soldBy, agreementAt: pl.agreement && pl.agreement.signedAt, generatedAt: this._slipStamp(),
+    });
+    this.openPdfSheet(html, { title: 'Slip ' + no + ' — ' + c.name, text: this._slipShop().name + ' — Installment slip ' + no + '\n' + c.name + ' · ' + (p.name || '') });
+  };
+
+  openUdharSlip = (entryId) => {
+    const u = this.activeUdpiEntries().find(x => x.id === entryId);
+    if (!u) return;
+    const key = u.person.trim().toLowerCase();
+    let bal = 0;
+    this.activeUdpiEntries().forEach(x => {
+      if (x.returned || x.person.trim().toLowerCase() !== key) return;
+      const rem = x.amount - (x.returnedAmount || 0);
+      bal += x.direction === 'lent' ? rem : -rem;
+    });
+    const acc = this.getAccounts().find(a => a.id === u.accountId);
+    const no = 'UD-' + String(u.id).replace(/^ud_/, '').toUpperCase();
+    const html = udharSlipHtml({
+      shop: this._slipShop(), no, date: u.date, time: this._entryTime(u),
+      person: u.person, phone: this._getUdharPersonPhone(u.person) || '',
+      direction: u.direction, amount: u.amount, note: u.note, dueDate: u.dueDate,
+      account: acc ? acc.name : '', category: u.category ? u.category.charAt(0).toUpperCase() + u.category.slice(1) : '',
+      returnedAmount: u.returnedAmount || 0, returned: !!u.returned, partials: u.partialReturns || [],
+      partyBalance: bal, photo: u.photo || '', generatedAt: this._slipStamp(),
+    });
+    this.openPdfSheet(html, { title: 'Udhar slip ' + no + ' — ' + u.person, text: this._slipShop().name + ' — Udhar slip ' + no + '\n' + u.person + ' · ' + this.fmtPKR(u.amount) });
+  };
+
+  openReceiptSlip = (r) => {
+    if (!r || !r.plan || !r.installment) return;
+    const st = this.planStats(r.plan);
+    const html = receiptSlipHtml({
+      shop: this._slipShop(), no: r.receiptNo, date: r.date,
+      customer: { name: r.customer && r.customer.name, phone: r.customer && r.customer.phone },
+      product: r.product && r.product.name, voucherNo: r.plan.voucherNo,
+      n: r.installment.n, count: r.plan.schedule.length,
+      amount: r.amountCollected != null ? r.amountCollected : r.installment.amount,
+      lateFee: r.installment.lateFeeCharged || 0,
+      account: String(r.accountName || '').replace(/^[^\p{L}\p{N}]+/u, ''),
+      paid: st.paidAmount, paidCount: st.paid.length, remaining: st.remaining,
+      next: st.next ? { dueDate: st.next.dueDate, amount: st.next.amount } : null,
+      generatedAt: this._slipStamp(),
+    });
+    this.openPdfSheet(html, { title: 'Receipt ' + r.receiptNo + ' — ' + ((r.customer && r.customer.name) || ''), text: this._slipShop().name + ' — Payment receipt ' + r.receiptNo });
+  };
+
   openPdfSheet = async (html, { title, text } = {}) => {
     const name = safeFileName(title);
     if (this.state.pdfSheet && this.state.pdfSheet.viewUrl) URL.revokeObjectURL(this.state.pdfSheet.viewUrl);
@@ -8241,7 +8356,7 @@ export default class App extends React.Component {
               h('span', { style: { color: '#7a7663' } }, l), h('span', { style: { fontWeight: 600 } }, v))),
         ),
         h('div', { style: { display: 'flex', gap: 8, marginTop: 20 } },
-          h('button', { onClick: () => window.print(), style: { flex: 1, padding: 12, borderRadius: 10, background: '#f4f1e6', fontWeight: 600 } }, '🖨️ Print'),
+          h('button', { onClick: () => this.openReceiptSlip(r), style: { flex: 1, padding: 12, borderRadius: 10, background: '#f4f1e6', fontWeight: 600 } }, '🧾 Slip'),
           h('button', { onClick: () => this.shareReceipt(r), style: { flex: 1, padding: 12, borderRadius: 10, background: '#25D366', color: 'white', fontWeight: 600 } }, '💬 Share'),
           h('button', { onClick: this.closeReceipt, style: { flex: 1, padding: 12, borderRadius: 10, background: '#0f6b4b', color: 'white', fontWeight: 700 } }, 'Done'),
         ),
