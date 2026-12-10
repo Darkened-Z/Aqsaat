@@ -334,6 +334,7 @@ export default class App extends React.Component {
   }
 
   componentWillUnmount() {
+    window.removeEventListener('message', this._onViewPdfRequest);
     if (this._syncChannel) supabase.removeChannel(this._syncChannel);
     if (this._authSub) this._authSub.unsubscribe();
     clearTimeout(this._syncTimer);
@@ -8286,7 +8287,16 @@ export default class App extends React.Component {
     this.openPdfSheet(html, { phone: r.customer && r.customer.phone, title: 'Receipt ' + r.receiptNo + ' — ' + ((r.customer && r.customer.name) || ''), text: this._slipShop().name + ' — Payment receipt ' + r.receiptNo });
   };
 
+  // A View / Print tab signed on its own page asks this tab to turn its HTML into a PDF.
+  _onViewPdfRequest = async (e) => {
+    if (e.origin !== window.location.origin || !e.data || e.data.type !== 'aqsat-view-pdf' || !e.source) return;
+    const file = await htmlToPdfFile(String(e.data.html), String(e.data.name || 'document.pdf'));
+    const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
+    e.source.postMessage({ type: 'aqsat-pdf', dataUrl }, window.location.origin);
+  };
+
   openPdfSheet = async (baseHtml, { title, text, sigs, phone } = {}) => {
+    if (!this._viewPdfListening) { window.addEventListener('message', this._onViewPdfRequest); this._viewPdfListening = true; }
     const name = safeFileName(title);
     const html = applySignatures(baseHtml, sigs);
     if (this.state.pdfSheet && this.state.pdfSheet.viewUrl) URL.revokeObjectURL(this.state.pdfSheet.viewUrl);
@@ -8517,7 +8527,7 @@ export default class App extends React.Component {
           'PDF saved to Downloads. In WhatsApp, drag it into the chat (or 📎 → Document → Downloads).', h('br'), 'پی ڈی ایف ڈاؤن لوڈ ہو گئی — واٹس ایپ چیٹ میں کھینچ کر ڈالیں') : null,
         !ps.busy && ps.file && ps.canShare ? btn(desktop ? 'Share… / شیئر' : 'Send PDF (WhatsApp…) / بھیجیں', send, !desktop, desktop ? null : { background: '#25D366' }) : null,
         !ps.busy && ps.file ? btn('Download PDF / ڈاؤن لوڈ', () => downloadFile(ps.file), !ps.canShare) : null,
-        h('a', { href: viewUrl, target: '_blank', rel: 'noopener', style: { display: 'flex', alignItems: 'center', justifyContent: 'center', height: 48, borderRadius: 12, border: '1px solid #e3dfd0', color: '#1a2b1f', fontWeight: 700, fontSize: 14, textDecoration: 'none' } }, 'View / Print'),
+        h('a', { href: viewUrl, target: '_blank', rel: 'opener', style: { display: 'flex', alignItems: 'center', justifyContent: 'center', height: 48, borderRadius: 12, border: '1px solid #e3dfd0', color: '#1a2b1f', fontWeight: 700, fontSize: 14, textDecoration: 'none' } }, 'View / Print'),
         btn(ps.busy ? 'Cancel' : 'Close', close, false, { border: 0, background: '#f4f1e6' }),
       ));
   }
