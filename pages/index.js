@@ -8325,7 +8325,19 @@ export default class App extends React.Component {
     this.setState({ settings: { ...this.state.settings, accounts, dailyReport: { ...(this.state.settings.dailyReport || {}), lines, updatedAt: new Date().toISOString() } } });
   };
 
+  // Work / Expenses on the sheet are the cash drawer's: Cash in Hand unless the
+  // owner picks another account (or all) on the report.
+  _reportDayAccount = () => {
+    const saved = (this.state.settings.dailyReport || {}).dayAccount;
+    if (saved === 'all') return null;
+    const accs = this.getAccounts();
+    const hit = accs.find(a => a.id === saved) || accs.find(a => /cash\s*in\s*hand/i.test(a.name)) || accs.find(a => /^cash/i.test(a.name));
+    return hit ? hit.id : null;
+  };
+
   _dailyReportData = (date) => {
+    const dayAcc = this._reportDayAccount();
+    const dayAccName = dayAcc ? (this.getAccounts().find(a => a.id === dayAcc) || {}).name : 'All accounts';
     const add7 = new Date(date + 'T00:00:00'); add7.setDate(add7.getDate() + 7);
     const weekEnd = this._localDateStr(add7);
     const k = { dueToday: 0, receivedToday: 0, upcoming7: 0, overdue: 0, outstanding: 0, activePlans: 0, saleValue: 0, collected: 0 };
@@ -8348,12 +8360,16 @@ export default class App extends React.Component {
     for (let c = new Date(monthStart + 'T00:00:00'); this._localDateStr(c) <= date; c.setDate(c.getDate() + 1)) byDay[this._localDateStr(c)] = { date: this._localDateStr(c), work: 0, expenses: 0 };
     this._buildTxList().forEach(tx => {
       const row = byDay[tx.date];
-      if (!row || tx.source === 'udpi') return;
+      if (!row || tx.source === 'udpi' || (dayAcc && tx.accountId !== dayAcc)) return;
       if (tx.source === 'plan') { row.work += tx.amount; return; }
       if (tx.source !== 'ledger') return;
       const le = tx.ledgerEntry;
       if (le.udpiRef || le.category === 'Udhar' || le.category === 'Udhar Return') return;
-      if (le.type === 'income') row.work += tx.amount; else row.expenses += tx.amount;
+      // Work is plan money only; everything else on the ledger nets into
+      // Expenses the way the Ledger's "This month net" card does it.
+      if (le.category === 'Down Payment') { if (le.type === 'income') row.work += tx.amount; return; }
+      if (le.category === 'Product Cost') return;
+      row.expenses += le.type === 'income' ? -tx.amount : tx.amount;
     });
     let run = 0;
     const month = Object.values(byDay).map(r => { run += r.work - r.expenses; return { ...r, cash: r.work - r.expenses, running: run }; });
@@ -8362,7 +8378,7 @@ export default class App extends React.Component {
     const lines = this._reportLines().map(l => ({ ...l, amount: l.accountId ? this.accountBalance(l.accountId) : (Number(l.amount) || 0) }));
     return {
       shop: this._slipShop(), date, no: date.replace(/-/g, '').slice(2),
-      lines, day: { work, expenses, cash: work - expenses }, month, monthTotal, kpis: k,
+      lines, day: { work, expenses, cash: work - expenses }, month, monthTotal, dayAccName, kpis: k,
       by: this.state.me && this.state.me.name, generatedAt: this._slipStamp(),
     };
   };
@@ -8408,8 +8424,12 @@ export default class App extends React.Component {
         h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
           ...REPORT_GROUPS.map(g => stat(g, d.lines.filter(l => l.group === g).reduce((a, l) => a + l.amount, 0))),
           stat('Total', total, '#0f6b4b')),
-        h('div', { style: { fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#5f6b5a', marginTop: 4 } }, 'THE DAY (FROM DAY BOOK)'),
-        h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, stat('Work', d.day.work), stat('Expenses', d.day.expenses, '#a4362b'), stat('Cash', d.day.cash, '#0f6b4b')),
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 } },
+          h('div', { style: { flex: 1, fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#5f6b5a' } }, 'THE DAY · WORK & EXPENSES OF'),
+          h('select', { value: this._reportDayAccount() || 'all', onChange: e => this.setState({ settings: { ...this.state.settings, dailyReport: { ...(this.state.settings.dailyReport || {}), lines, dayAccount: e.target.value, updatedAt: new Date().toISOString() } } }), 'aria-label': 'Account for work and expenses', style: { ...inp, width: 170 } },
+            accs.map(a => h('option', { key: a.id, value: a.id }, a.name)),
+            h('option', { value: 'all' }, 'All accounts'))),
+        h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, stat('Work', d.day.work), stat('Expenses', -d.day.expenses, d.day.expenses > 0 ? '#a4362b' : '#0f6b4b'), stat('Cash', d.day.cash, '#0f6b4b')),
         d.month.length > 1 ? h('div', { style: { fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#5f6b5a', marginTop: 4 } }, 'MONTH SO FAR · ' + d.month.length + ' DAYS') : null,
         d.month.length > 1 ? h('div', { style: { border: '1px solid #ece8dc', borderRadius: 12, overflow: 'hidden', flexShrink: 0 } },
           h('div', { style: { maxHeight: 260, overflowY: 'auto' } },
@@ -8418,11 +8438,11 @@ export default class App extends React.Component {
               h('tbody', {}, d.month.slice().reverse().map(r => h('tr', { key: r.date, style: { borderTop: '1px solid #f2eee2', background: r.date === date ? '#eef4ef' : '#fff', fontWeight: r.date === date ? 700 : 400 } },
                 h('td', { style: { padding: '6px 8px' } }, new Date(r.date + 'T00:00:00').toLocaleDateString('en', { day: '2-digit', month: 'short' })),
                 h('td', { className: 'mono', style: { padding: '6px 8px', textAlign: 'right' } }, this.fmtPKR(r.work).replace('Rs ', '')),
-                h('td', { className: 'mono', style: { padding: '6px 8px', textAlign: 'right', color: '#a4362b' } }, r.expenses ? this.fmtPKR(r.expenses).replace('Rs ', '') : '—'),
+                h('td', { className: 'mono', style: { padding: '6px 8px', textAlign: 'right', color: r.expenses > 0 ? '#a4362b' : '#0f6b4b' } }, r.expenses ? (r.expenses > 0 ? '−' : '+') + this.fmtPKR(Math.abs(r.expenses)).replace('Rs ', '') : '—'),
                 h('td', { className: 'mono', style: { padding: '6px 8px', textAlign: 'right' } }, this.fmtPKR(r.cash).replace('Rs ', '')),
                 h('td', { className: 'mono', style: { padding: '6px 8px', textAlign: 'right', color: '#0f6b4b' } }, this.fmtPKR(r.running).replace('Rs ', ''))))))),
           h('div', { style: { display: 'flex', justifyContent: 'space-between', padding: '8px 10px', background: '#f8f6ef', fontSize: 12, fontWeight: 700, borderTop: '1px solid #ece8dc' } },
-            h('span', {}, 'Month: work ' + this.fmtPKR(d.monthTotal.work) + ' · exp ' + this.fmtPKR(d.monthTotal.expenses)),
+            h('span', {}, 'Month: work ' + this.fmtPKR(d.monthTotal.work) + ' · exp ' + this.fmtPKR(-d.monthTotal.expenses)),
             h('span', { style: { color: '#0f6b4b' } }, 'Cash ' + this.fmtPKR(d.monthTotal.cash)))) : null,
         h('div', { style: { fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#5f6b5a', marginTop: 4 } }, 'INSTALLMENTS'),
         h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, stat('Sale value', d.kpis.saleValue), stat('Collected', d.kpis.collected, '#0f6b4b'), stat('Still to collect', d.kpis.outstanding)),
