@@ -9,8 +9,9 @@ const DevicesPanel = dynamic(() => import('./devices'), { ssr: false, loading: p
 import { MODULE_KEYS, moduleOfRoute } from '../lib/modules';
 import { LoginCard, NewLoginFields, EditLoginFields, newLogin, ROLE_LABEL } from '../lib/ui/StaffLogin';
 import { Icon, icon } from '../lib/ui/icons';
+import SignPad from '../lib/ui/SignPad';
 import { htmlToPdfFile, canShareFile, downloadFile, safeFileName } from '../lib/htmlPdf';
-import { planSlipHtml, udharSlipHtml, receiptSlipHtml, dailyReportHtml, dailyReportText, REPORT_GROUPS, reportLineColor, DEFAULT_TAGLINE, SHARE_SLOT, withShareButton } from '../lib/slip';
+import { planSlipHtml, udharSlipHtml, receiptSlipHtml, dailyReportHtml, dailyReportText, REPORT_GROUPS, reportLineColor, DEFAULT_TAGLINE, SHARE_SLOT, withShareButton, signPlaces, applySignatures } from '../lib/slip';
 const AuditPanel = dynamic(() => import('./audit').then(m => m.Audit), { ssr: false, loading: panelLoading });
 const RecoveryPanel = dynamic(() => import('./recovery').then(m => m.Recovery), { ssr: false, loading: panelLoading });
 const AutomationPanel = dynamic(() => import('./automation').then(m => m.Automation), { ssr: false, loading: panelLoading });
@@ -8285,11 +8286,12 @@ export default class App extends React.Component {
     this.openPdfSheet(html, { title: 'Receipt ' + r.receiptNo + ' — ' + ((r.customer && r.customer.name) || ''), text: this._slipShop().name + ' — Payment receipt ' + r.receiptNo });
   };
 
-  openPdfSheet = async (html, { title, text } = {}) => {
+  openPdfSheet = async (baseHtml, { title, text, sigs } = {}) => {
     const name = safeFileName(title);
+    const html = applySignatures(baseHtml, sigs);
     if (this.state.pdfSheet && this.state.pdfSheet.viewUrl) URL.revokeObjectURL(this.state.pdfSheet.viewUrl);
     const viewUrl = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
-    this.setState({ pdfSheet: { busy: true, title: title || 'Document', viewUrl, text: text || '' } });
+    this.setState({ pdfSheet: { busy: true, title: title || 'Document', viewUrl, text: text || '', baseHtml, sigs: sigs || {}, places: signPlaces(baseHtml) } });
     try {
       const file = await htmlToPdfFile(html, name);
       if (!this.state.pdfSheet) return;
@@ -8457,6 +8459,27 @@ export default class App extends React.Component {
       ));
   }
 
+  _signPad = React.createRef();
+
+  renderSlipSign() {
+    const h = this.h;
+    const ps = this.state.pdfSheet;
+    const place = this.state.slipSign;
+    const cancel = () => this.setState({ slipSign: null });
+    const done = () => {
+      const v = this._signPad.current && this._signPad.current.value();
+      if (!v) { alert('Sign in the box first. / پہلے دستخط کریں'); return; }
+      this.setState({ slipSign: null });
+      this.openPdfSheet(ps.baseHtml, { title: ps.title, text: ps.text, sigs: { ...ps.sigs, [place.i]: v } });
+    };
+    const b = (label, onClick, primary) => h('button', { type: 'button', onClick, style: { flex: 1, height: 48, borderRadius: 12, border: primary ? 0 : '1px solid #e3dfd0', background: primary ? '#0f6b4b' : '#ffffff', color: primary ? '#ffffff' : '#1a2b1f', fontWeight: 800, fontSize: 15 } }, label);
+    return h('div', { role: 'dialog', 'aria-modal': true, 'aria-label': 'Sign', style: { position: 'fixed', inset: 0, background: 'rgba(26,43,31,0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 70, padding: 12 } },
+      h('div', { style: { background: '#ffffff', borderRadius: 18, padding: 16, width: '100%', maxWidth: 640 } },
+        h('div', { style: { fontWeight: 800, fontSize: 16, marginBottom: 8 } }, '✍️ ' + place.label + ' — sign here / یہاں دستخط کریں'),
+        h(SignPad, { key: place.i, ref: this._signPad, height: 260 }),
+        h('div', { style: { display: 'flex', gap: 8, marginTop: 8 } }, b('Cancel', cancel), b('Done ✓', done, true))));
+  }
+
   renderPdfSheet() {
     const h = this.h;
     const ps = this.state.pdfSheet;
@@ -8474,6 +8497,10 @@ export default class App extends React.Component {
           h('div', { style: { flex: 1, minWidth: 0 } },
             h('div', { style: { fontWeight: 800, fontSize: 15, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, ps.title),
             h('div', { style: { fontSize: 12, color: '#5f6b5a' } }, ps.busy ? 'Making PDF… / پی ڈی ایف بن رہی ہے' : ps.error ? 'Could not make the PDF. Use View / Print instead.' : 'PDF ready / پی ڈی ایف تیار ہے'))),
+        ps.places && ps.places.length ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6 } },
+          ps.places.map(pl => h('button', { key: pl.i, type: 'button', disabled: ps.busy, onClick: () => this.setState({ slipSign: pl }),
+            style: { flex: '1 1 30%', minHeight: 40, padding: '6px 8px', borderRadius: 10, fontWeight: 700, fontSize: 12.5, border: ps.sigs[pl.i] ? '1px solid #bfe0cc' : '1.5px dashed #0f6b4b', background: ps.sigs[pl.i] ? '#eaf5ee' : '#ffffff', color: '#0f6b4b' } },
+            (ps.sigs[pl.i] ? '✓ ' : '✍️ ') + pl.label))) : null,
         ps.busy ? h('div', { style: { height: 6, borderRadius: 3, background: '#ece8dc', overflow: 'hidden' } }, h('div', { className: 'pdf-progress', style: { height: '100%', width: '40%', background: '#0f6b4b', borderRadius: 3 } })) : null,
         !ps.busy && ps.file && ps.canShare ? btn('Send PDF (WhatsApp…) / بھیجیں', send, true, { background: '#25D366' }) : null,
         !ps.busy && ps.file ? btn('Download PDF / ڈاؤن لوڈ', () => downloadFile(ps.file), !ps.canShare) : null,
@@ -9046,6 +9073,7 @@ export default class App extends React.Component {
           {this.state.pinModal.open && this.renderPinModal()}
           {this.state.dailyReport && this.renderDailyReport()}
           {this.state.pdfSheet && this.renderPdfSheet()}
+          {this.state.pdfSheet && this.state.slipSign && this.renderSlipSign()}
           {this.state.udharStatementModal && this.renderUdharStatementModal()}
           {this.state.staffConfirm && this.renderStaffConfirm()}
         </div>
@@ -9184,6 +9212,7 @@ export default class App extends React.Component {
         {this.state.receiptOpen           && this.renderReceipt()}
         {this.state.dailyReport           && this.renderDailyReport()}
         {this.state.pdfSheet              && this.renderPdfSheet()}
+        {this.state.pdfSheet && this.state.slipSign && this.renderSlipSign()}
         {this.state.deletePlanModal.open  && this.renderDeleteModal()}
         {this.state.editPlanModal.open    && this.renderEditModal()}
         {this.state.pinModal.open         && this.renderPinModal()}
