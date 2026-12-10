@@ -10,7 +10,7 @@ import { MODULE_KEYS, moduleOfRoute } from '../lib/modules';
 import { LoginCard, NewLoginFields, EditLoginFields, newLogin, ROLE_LABEL } from '../lib/ui/StaffLogin';
 import { Icon, icon } from '../lib/ui/icons';
 import { htmlToPdfFile, canShareFile, downloadFile, safeFileName } from '../lib/htmlPdf';
-import { planSlipHtml, udharSlipHtml, receiptSlipHtml, dailyReportHtml, dailyReportText, REPORT_GROUPS, reportLineColor, DEFAULT_TAGLINE } from '../lib/slip';
+import { planSlipHtml, udharSlipHtml, receiptSlipHtml, dailyReportHtml, dailyReportText, REPORT_GROUPS, reportLineColor, DEFAULT_TAGLINE, SHARE_SLOT, withShareButton } from '../lib/slip';
 const AuditPanel = dynamic(() => import('./audit').then(m => m.Audit), { ssr: false, loading: panelLoading });
 const RecoveryPanel = dynamic(() => import('./recovery').then(m => m.Recovery), { ssr: false, loading: panelLoading });
 const AutomationPanel = dynamic(() => import('./automation').then(m => m.Automation), { ssr: false, loading: panelLoading });
@@ -8293,7 +8293,14 @@ export default class App extends React.Component {
     try {
       const file = await htmlToPdfFile(html, name);
       if (!this.state.pdfSheet) return;
-      this.setState({ pdfSheet: { ...this.state.pdfSheet, busy: false, file, canShare: canShareFile(file) } });
+      let shareViewUrl = viewUrl;
+      if (html.includes(SHARE_SLOT)) {
+        const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
+        if (!this.state.pdfSheet) return;
+        shareViewUrl = URL.createObjectURL(new Blob([withShareButton(html, dataUrl, file.name, text || title)], { type: 'text/html' }));
+        URL.revokeObjectURL(viewUrl);
+      }
+      this.setState({ pdfSheet: { ...this.state.pdfSheet, busy: false, file, canShare: canShareFile(file), viewUrl: shareViewUrl } });
     } catch (e) {
       console.error('PDF failed', e);
       if (!this.state.pdfSheet) return;
