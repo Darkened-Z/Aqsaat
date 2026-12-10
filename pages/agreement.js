@@ -1,5 +1,6 @@
 import React from 'react';
 import AuthGate, { C } from '../lib/ui/AuthGate';
+import { elementToPdfFile, canShareFile, downloadFile, safeFileName } from '../lib/htmlPdf';
 
 const fmt = n => 'Rs ' + Math.round(n || 0).toLocaleString('en-PK');
 
@@ -23,7 +24,7 @@ class SignPad extends React.Component {
   render() {
     return (
       <div>
-        <canvas ref={this.ref} style={{ width: '100%', height: 120, border: '1.5px dashed ' + C.line, borderRadius: 10, background: '#fff', touchAction: 'none' }} />
+        <canvas ref={this.ref} style={{ width: '100%', height: this.props.height || 120, border: '1.5px dashed ' + C.line, borderRadius: 10, background: '#fff', touchAction: 'none' }} />
         <button type="button" onClick={this.clear} className="no-print" style={{ fontSize: 12, background: 'none', border: 'none', color: C.mut, cursor: 'pointer' }}>Clear</button>
       </div>
     );
@@ -31,8 +32,9 @@ class SignPad extends React.Component {
 }
 
 class Agreement extends React.Component {
-  state = { d: null, err: '', busy: false, tick: 0 };
-  pads = { customer: React.createRef(), guarantor: React.createRef(), shop: React.createRef() };
+  state = { d: null, err: '', busy: false, sigs: {}, signing: null, sharing: false };
+  pad = React.createRef();
+  sheet = React.createRef();
 
   componentDidMount() { this.load(); }
   planId = () => new URLSearchParams(window.location.search).get('plan') || '';
@@ -42,8 +44,7 @@ class Agreement extends React.Component {
   };
 
   sign = async () => {
-    const sigs = {};
-    Object.entries(this.pads).forEach(([k, r]) => { const v = r.current && r.current.value(); if (v) sigs[k] = v; });
+    const { sigs } = this.state;
     if (!sigs.customer || !sigs.shop) { alert('Customer and shop must both sign.\nخریدار اور دکان دونوں کے دستخط ضروری ہیں۔'); return; }
     if (!confirm('Save the signed agreement? It can\'t be changed afterwards.')) return;
     this.setState({ busy: true });
@@ -52,8 +53,43 @@ class Agreement extends React.Component {
     this.setState({ busy: false });
   };
 
+  doneSigning = () => {
+    const v = this.pad.current && this.pad.current.value();
+    if (!v) { alert('Sign in the box first.'); return; }
+    this.setState({ sigs: { ...this.state.sigs, [this.state.signing.who]: v }, signing: null });
+  };
+
+  share = async () => {
+    const { d } = this.state;
+    const f = d.agreement && d.agreement.signedAt && d.agreement.facts ? d.agreement.facts : d;
+    this.setState({ sharing: true });
+    try {
+      const file = await elementToPdfFile(this.sheet.current, safeFileName('Agreement ' + (f.plan.voucher || '') + ' ' + f.customer.name));
+      if (canShareFile(file)) { try { await navigator.share({ files: [file], title: file.name }); } catch (e) {} }
+      else downloadFile(file);
+    } catch (e) { alert('Could not make the PDF: ' + e.message); }
+    this.setState({ sharing: false });
+  };
+
+  renderSigning() {
+    const { who, label, labelUr } = this.state.signing;
+    const btn = { flex: 1, padding: 12, borderRadius: 10, fontWeight: 800, fontSize: 15, cursor: 'pointer', border: '1px solid ' + C.line, background: '#fff' };
+    return (
+      <div className="no-print" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.55)', zIndex: 50, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 }}>
+        <div style={{ background: '#fff', borderRadius: 16, padding: 16, width: '100%', maxWidth: 640 }}>
+          <div style={{ fontWeight: 800, fontSize: 16, marginBottom: 8 }}>✍️ {label} <span style={{ fontFamily: "'Noto Nastaliq Urdu', serif", fontWeight: 400 }}>{labelUr}</span></div>
+          <SignPad key={who} ref={this.pad} height={260} />
+          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+            <button type="button" style={btn} onClick={() => this.setState({ signing: null })}>Cancel</button>
+            <button type="button" style={{ ...btn, background: C.green, color: '#fff', border: 'none' }} onClick={this.doneSigning}>Done ✓</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   render() {
-    const { d, err } = this.state;
+    const { d, err, sigs } = this.state;
     if (err) return <div style={{ color: C.red }}>{err}</div>;
     if (!d) return <div style={{ color: C.mut }}>Loading…</div>;
     const signed = d.agreement && d.agreement.signedAt;
@@ -64,7 +100,16 @@ class Agreement extends React.Component {
       <div style={{ flex: '1 1 220px' }}>
         <div style={{ fontWeight: 700, fontSize: 13 }}>{label} <span style={{ ...ur, fontSize: 12 }}>{labelUr}</span></div>
         {signed ? (d.signatures[who] ? <img src={d.signatures[who]} alt={label} style={{ width: '100%', height: 110, objectFit: 'contain', borderBottom: '1px solid #333' }} /> : <div style={{ height: 110, borderBottom: '1px solid #333', color: C.mut, fontSize: 12 }}>—</div>)
-          : <SignPad ref={this.pads[who]} />}
+          : sigs[who] ? (
+            <div style={{ position: 'relative' }}>
+              <img src={sigs[who]} alt={label} style={{ width: '100%', height: 110, objectFit: 'contain', borderBottom: '1px solid #333', display: 'block' }} />
+              <button type="button" className="no-print" onClick={() => this.setState({ signing: { who, label, labelUr } })} style={{ position: 'absolute', top: 0, right: 0, fontSize: 12, padding: '3px 8px', borderRadius: 8, border: '1px solid ' + C.line, background: '#fff', cursor: 'pointer' }}>↺ Redo</button>
+            </div>
+          ) : (
+            <div style={{ height: 110, borderBottom: '1px solid #333', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <button type="button" className="no-print" onClick={() => this.setState({ signing: { who, label, labelUr } })} style={{ padding: '12px 18px', borderRadius: 12, border: '1.5px dashed ' + C.green, background: C.soft, color: C.green, fontWeight: 800, fontSize: 15, cursor: 'pointer' }}>✍️ Tap to sign</button>
+            </div>
+          )}
       </div>
     );
     return (
@@ -72,9 +117,10 @@ class Agreement extends React.Component {
         <style>{'@media print{.no-print{display:none!important}body{background:#fff!important}}'}</style>
         <div className="no-print" style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
           {signed ? <span style={{ background: C.soft, color: C.green, padding: '8px 12px', borderRadius: 10, fontWeight: 700 }}>✓ Signed {new Date(d.agreement.signedAt).toLocaleString()}</span> : null}
-          <button onClick={() => window.print()} style={{ padding: '8px 14px', borderRadius: 10, border: '1px solid ' + C.line, background: '#fff', fontWeight: 700, cursor: 'pointer' }}>🖨 Print / PDF</button>
+          <button onClick={() => window.print()} style={{ padding: '8px 14px', borderRadius: 10, border: '1px solid ' + C.line, background: '#fff', fontWeight: 700, cursor: 'pointer' }}>🖨 Print</button>
+          <button onClick={this.share} disabled={this.state.sharing} style={{ padding: '8px 14px', borderRadius: 10, border: 'none', background: '#25D366', color: '#fff', fontWeight: 800, cursor: 'pointer' }}>{this.state.sharing ? 'Making PDF…' : '📤 Share PDF'}</button>
         </div>
-        <div style={{ background: '#fff', border: '1px solid ' + C.line, borderRadius: 16, padding: 24 }}>
+        <div ref={this.sheet} style={{ background: '#fff', border: '1px solid ' + C.line, borderRadius: 16, padding: 24 }}>
           <div style={{ textAlign: 'center', borderBottom: '2px solid ' + C.green, paddingBottom: 10, marginBottom: 14 }}>
             <div style={{ fontSize: 22, fontWeight: 800 }}>{f.shop.name}</div>
             <div style={{ fontWeight: 700 }}>Installment Sale Agreement <span style={ur}>معاہدہ برائے اقساط</span></div>
@@ -104,6 +150,7 @@ class Agreement extends React.Component {
             {this.state.busy ? 'Saving…' : 'Save signed agreement'}
           </button>
         ) : null}
+        {this.state.signing ? this.renderSigning() : null}
       </div>
     );
   }
