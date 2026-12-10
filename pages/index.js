@@ -10,7 +10,7 @@ import { MODULE_KEYS, moduleOfRoute } from '../lib/modules';
 import { LoginCard, NewLoginFields, EditLoginFields, newLogin, ROLE_LABEL } from '../lib/ui/StaffLogin';
 import { Icon, icon } from '../lib/ui/icons';
 import { htmlToPdfFile, canShareFile, downloadFile, safeFileName } from '../lib/htmlPdf';
-import { planSlipHtml, udharSlipHtml, receiptSlipHtml, DEFAULT_TAGLINE } from '../lib/slip';
+import { planSlipHtml, udharSlipHtml, receiptSlipHtml, dailyReportHtml, dailyReportText, REPORT_GROUPS, DEFAULT_TAGLINE } from '../lib/slip';
 const AuditPanel = dynamic(() => import('./audit').then(m => m.Audit), { ssr: false, loading: panelLoading });
 const RecoveryPanel = dynamic(() => import('./recovery').then(m => m.Recovery), { ssr: false, loading: panelLoading });
 const AutomationPanel = dynamic(() => import('./automation').then(m => m.Automation), { ssr: false, loading: panelLoading });
@@ -7497,7 +7497,8 @@ export default class App extends React.Component {
           return h('button', { key: acc.id, onClick: () => this.toggleReportAccount(acc.id), style: { padding: '4px 10px', borderRadius: 8, fontSize: 11, fontWeight: 600, background: active ? '#eaf5ee' : '#f4f1e6', color: active ? '#0f6b4b' : '#7a7663', border: '1px solid ' + (active ? '#0f6b4b' : '#ece8dc') } }, acc.emoji + ' ' + acc.name);
         }),
         allSelected ? null : h('button', { onClick: () => this.setState({ reportAccounts: null }), style: { padding: '4px 8px', borderRadius: 8, fontSize: 10, fontWeight: 600, background: '#fff', color: '#7a7663', border: '1px solid #ece8dc' } }, '✕ Reset'),
-        h('button', { onClick: () => this.downloadReportPDF('daily'), style: { marginLeft: 'auto', padding: '6px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, background: '#0f6b4b', color: '#fff', display: 'flex', alignItems: 'center', gap: 4 } }, '⬇ PDF'),
+        h('button', { onClick: () => this.setState({ dailyReport: { date: dateStr } }), style: { marginLeft: 'auto', padding: '6px 12px', borderRadius: 8, fontSize: 12, fontWeight: 700, background: '#eaf5ee', color: '#0f6b4b', border: '1px solid #b9dcc8' } }, '📋 Daily report'),
+        h('button', { onClick: () => this.downloadReportPDF('daily'), style: { padding: '6px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, background: '#0f6b4b', color: '#fff', display: 'flex', alignItems: 'center', gap: 4 } }, '⬇ PDF'),
       ),
       h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 10, marginBottom: 16 } },
         h('div', { style: { background: '#ffffff', border: '1px solid #ece8dc', borderRadius: 12, padding: 14, textAlign: 'center' } },
@@ -8297,6 +8298,102 @@ export default class App extends React.Component {
     }
   };
 
+  // Lines the owner keeps on the daily WhatsApp sheet. A line tied to an app
+  // account shows that account's live balance; any other line is typed and the
+  // last typed value is kept for next time.
+  _reportLines = () => {
+    const saved = (this.state.settings.dailyReport || {}).lines;
+    if (Array.isArray(saved)) return saved;
+    return this.getAccounts().map(a => ({ id: 'rl_' + a.id, label: a.name, group: 'Cash', accountId: a.id }));
+  };
+  _saveReportLines = (lines) => {
+    this.setState({ settings: { ...this.state.settings, dailyReport: { ...(this.state.settings.dailyReport || {}), lines, updatedAt: new Date().toISOString() } } });
+  };
+
+  _dailyReportData = (date) => {
+    const add7 = new Date(date + 'T00:00:00'); add7.setDate(add7.getDate() + 7);
+    const weekEnd = this._localDateStr(add7);
+    const k = { dueToday: 0, receivedToday: 0, upcoming7: 0, overdue: 0, outstanding: 0, activePlans: 0 };
+    this.activePlans().forEach(pl => {
+      if (pl.status === 'active') k.activePlans++;
+      k.outstanding += this.planStats(pl).remaining;
+      (pl.schedule || []).forEach(s => {
+        const due = String(s.dueDate || '').slice(0, 10);
+        if (s.paid) { if (String(s.paidDate || '').slice(0, 10) === date) k.receivedToday += this._cashPaid(s); return; }
+        if (due === date) k.dueToday += s.amount;
+        else if (due > date && due <= weekEnd) k.upcoming7 += s.amount;
+        else if (due < date) k.overdue += s.amount;
+      });
+    });
+    let work = 0, expenses = 0;
+    this._buildTxList().forEach(tx => {
+      if (tx.date !== date || tx.source === 'udpi') return;
+      if (tx.source === 'plan') { work += tx.amount; return; }
+      if (tx.source !== 'ledger') return;
+      const le = tx.ledgerEntry;
+      if (le.udpiRef || le.category === 'Udhar' || le.category === 'Udhar Return') return;
+      if (le.type === 'income') work += tx.amount; else expenses += tx.amount;
+    });
+    const lines = this._reportLines().map(l => ({ ...l, amount: l.accountId ? this.accountBalance(l.accountId) : (Number(l.amount) || 0) }));
+    return {
+      shop: this._slipShop(), date, no: date.replace(/-/g, '').slice(2),
+      lines, day: { work, expenses, cash: work - expenses }, kpis: k,
+      by: this.state.me && this.state.me.name, generatedAt: this._slipStamp(),
+    };
+  };
+
+  renderDailyReport() {
+    const h = this.h;
+    const date = this.state.dailyReport.date;
+    const d = this._dailyReportData(date);
+    const lines = this._reportLines();
+    const accs = this.getAccounts();
+    const setLine = (id, patch) => this._saveReportLines(lines.map(l => (l.id === id ? { ...l, ...patch } : l)));
+    const total = d.lines.reduce((a, l) => a + l.amount, 0);
+    const inp = { border: '1px solid #e3dfd0', borderRadius: 8, padding: '8px 9px', fontSize: 13, background: '#fdfcf8', outline: 'none', minWidth: 0, width: '100%' };
+    const close = () => this.setState({ dailyReport: null });
+    const copy = () => {
+      const text = dailyReportText(d);
+      (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => this.setState({ dailyReport: { ...this.state.dailyReport, copied: true } }), () => window.prompt('Copy:', text));
+    };
+    const stat = (lbl, v, col) => h('div', { style: { flex: 1, minWidth: 90, background: '#f8f6ef', borderRadius: 10, padding: '8px 10px' } },
+      h('div', { style: { fontSize: 10, fontWeight: 700, color: '#7a7663', textTransform: 'uppercase', letterSpacing: '0.05em' } }, lbl),
+      h('div', { className: 'mono', style: { fontSize: 14, fontWeight: 700, color: col || '#1a2b1f', marginTop: 2 } }, this.fmtPKR(v)));
+    return h('div', { role: 'dialog', 'aria-modal': true, 'aria-label': 'Daily report', onClick: e => { if (e.target === e.currentTarget) close(); }, style: { position: 'fixed', inset: 0, background: 'rgba(26,43,31,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 55, padding: 12 } },
+      h('div', { style: { background: '#fff', borderRadius: 20, padding: 18, width: '100%', maxWidth: 560, maxHeight: '92vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 } },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 10 } },
+          h('div', { style: { flex: 1 } },
+            h('div', { style: { fontWeight: 800, fontSize: 17 } }, 'Daily report ', h('span', { className: 'ur', style: { fontWeight: 400, fontSize: 14, color: '#7a7663' } }, 'روزانہ رپورٹ')),
+            h('div', { style: { fontSize: 12, color: '#7a7663' } }, 'The sheet sent to the WhatsApp group')),
+          h('input', { type: 'date', value: date, max: this.todayStr(), onChange: e => e.target.value && this.setState({ dailyReport: { date: e.target.value } }), style: { ...inp, width: 150 } })),
+        h('div', { style: { fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#5f6b5a' } }, 'BALANCES'),
+        ...lines.map(l => h('div', { key: l.id, style: { display: 'grid', gridTemplateColumns: '1.4fr 0.8fr 1.1fr 30px', gap: 6, alignItems: 'center' } },
+          h('input', { value: l.label || '', onChange: e => setLine(l.id, { label: e.target.value }), placeholder: 'Name e.g. Meezan Bank', 'aria-label': 'Line name', style: inp }),
+          h('select', { value: l.group || 'Cash', onChange: e => setLine(l.id, { group: e.target.value }), 'aria-label': 'Group', style: inp }, REPORT_GROUPS.map(g => h('option', { key: g, value: g }, g))),
+          h('select', { value: l.accountId || '', onChange: e => setLine(l.id, { accountId: e.target.value || null }), 'aria-label': 'Source', style: { ...inp, display: accs.length ? '' : 'none' } },
+            h('option', { value: '' }, 'Type amount'),
+            accs.map(a => h('option', { key: a.id, value: a.id }, '= ' + a.name))),
+          h('button', { onClick: () => this._saveReportLines(lines.filter(x => x.id !== l.id)), 'aria-label': 'Remove line', title: 'Remove', style: { height: 34, borderRadius: 8, background: '#fdecea', color: '#a4362b', fontWeight: 700 } }, '×'),
+          l.accountId
+            ? h('div', { className: 'mono', style: { gridColumn: '1 / 4', fontSize: 13, fontWeight: 700, color: '#0f6b4b', padding: '0 2px 4px' } }, this.fmtPKR(this.accountBalance(l.accountId)), h('span', { style: { fontFamily: 'inherit', fontWeight: 500, color: '#7a7663', fontSize: 11 } }, '  live balance from the app'))
+            : h('input', { type: 'number', inputMode: 'numeric', value: l.amount == null ? '' : l.amount, onChange: e => setLine(l.id, { amount: e.target.value === '' ? null : parseFloat(e.target.value) }), placeholder: 'Amount (Rs)', 'aria-label': (l.label || 'Line') + ' amount', style: { ...inp, gridColumn: '1 / 4', fontFamily: "'JetBrains Mono', monospace" } }),
+        )),
+        h('button', { onClick: () => this._saveReportLines([...lines, { id: 'rl_' + Date.now().toString(36), label: '', group: 'Cash', accountId: null, amount: null }]), style: { alignSelf: 'flex-start', padding: '7px 12px', borderRadius: 8, background: '#f4f1e6', fontSize: 12, fontWeight: 700 } }, '+ Add line'),
+        h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+          ...REPORT_GROUPS.map(g => stat(g, d.lines.filter(l => l.group === g).reduce((a, l) => a + l.amount, 0))),
+          stat('Total', total, '#0f6b4b')),
+        h('div', { style: { fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#5f6b5a', marginTop: 4 } }, 'THE DAY (FROM DAY BOOK)'),
+        h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, stat('Work', d.day.work), stat('Expenses', d.day.expenses, '#a4362b'), stat('Cash', d.day.cash, '#0f6b4b')),
+        h('div', { style: { fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#5f6b5a', marginTop: 4 } }, 'INSTALLMENTS'),
+        h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, stat('Due today', d.kpis.dueToday), stat('Upcoming 7d', d.kpis.upcoming7), stat('Overdue', d.kpis.overdue, '#a4362b'), stat('Outstanding', d.kpis.outstanding)),
+        date !== this.todayStr() ? h('div', { style: { fontSize: 11, color: '#a26a10' } }, 'Account balances and installment status are as of now, not the end of that day.') : null,
+        h('div', { style: { display: 'flex', gap: 8, marginTop: 4 } },
+          h('button', { onClick: () => this.openPdfSheet(dailyReportHtml(d), { title: 'Daily report ' + this.fmtDate(date), text: dailyReportText(d) }), style: { flex: 2, height: 46, borderRadius: 12, background: '#0f6b4b', color: '#fff', fontWeight: 700, fontSize: 14 } }, '🧾 PDF / Send'),
+          h('button', { onClick: copy, style: { flex: 1, height: 46, borderRadius: 12, background: '#f4f1e6', fontWeight: 700, fontSize: 13 } }, this.state.dailyReport.copied ? '✓ Copied' : 'Copy text'),
+          h('button', { onClick: close, style: { flex: 1, height: 46, borderRadius: 12, background: '#fff', border: '1px solid #e3dfd0', fontWeight: 700, fontSize: 13 } }, 'Close')),
+      ));
+  }
+
   renderPdfSheet() {
     const h = this.h;
     const ps = this.state.pdfSheet;
@@ -8884,6 +8981,7 @@ export default class App extends React.Component {
           {this.renderUdpiModal()}
           {this.renderInvoiceModal()}
           {this.state.pinModal.open && this.renderPinModal()}
+          {this.state.dailyReport && this.renderDailyReport()}
           {this.state.pdfSheet && this.renderPdfSheet()}
           {this.state.udharStatementModal && this.renderUdharStatementModal()}
           {this.state.staffConfirm && this.renderStaffConfirm()}
@@ -9021,6 +9119,7 @@ export default class App extends React.Component {
         {this.state.editCustomerModal.open && this.renderEditCustomerModal()}
         {this.state.paymentModalOpen      && this.renderPaymentModal()}
         {this.state.receiptOpen           && this.renderReceipt()}
+        {this.state.dailyReport           && this.renderDailyReport()}
         {this.state.pdfSheet              && this.renderPdfSheet()}
         {this.state.deletePlanModal.open  && this.renderDeleteModal()}
         {this.state.editPlanModal.open    && this.renderEditModal()}
