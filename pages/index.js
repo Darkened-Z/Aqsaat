@@ -8310,13 +8310,31 @@ export default class App extends React.Component {
     this.setState({ settings: { ...this.state.settings, dailyReport: { ...(this.state.settings.dailyReport || {}), lines, updatedAt: new Date().toISOString() } } });
   };
 
+  // Turns a typed line (a bank or wallet) into an app account. Today's typed
+  // amount becomes its opening balance; payments and expenses put on that
+  // account move it from then on.
+  _lineToAccount = (l) => {
+    const name = (l.label || '').trim();
+    if (!name) { alert('Type a name for the line first'); return; }
+    const existing = this.getAccounts().find(a => a.name.trim().toLowerCase() === name.toLowerCase());
+    const opening = Number(l.amount) || 0;
+    if (!existing && !confirm('Create account "' + name + '" with opening balance ' + this.fmtPKR(opening) + '?\n\nIt will then show in Collect / Ledger account lists, and this line will fill in by itself.')) return;
+    const id = existing ? existing.id : 'acc_' + Date.now().toString(36);
+    const accounts = existing ? (this.state.settings.accounts || []) : [...(this.state.settings.accounts || []), { id, name, nameUr: '', emoji: /easy|jazz|paisa|sada|nayapay/i.test(name) ? '📱' : /cash|wallet/i.test(name) ? '💵' : '🏦', balance: opening }];
+    const lines = this._reportLines().map(x => (x.id === l.id ? { ...x, accountId: id } : x));
+    this.setState({ settings: { ...this.state.settings, accounts, dailyReport: { ...(this.state.settings.dailyReport || {}), lines, updatedAt: new Date().toISOString() } } });
+  };
+
   _dailyReportData = (date) => {
     const add7 = new Date(date + 'T00:00:00'); add7.setDate(add7.getDate() + 7);
     const weekEnd = this._localDateStr(add7);
-    const k = { dueToday: 0, receivedToday: 0, upcoming7: 0, overdue: 0, outstanding: 0, activePlans: 0 };
+    const k = { dueToday: 0, receivedToday: 0, upcoming7: 0, overdue: 0, outstanding: 0, activePlans: 0, saleValue: 0, collected: 0 };
     this.activePlans().forEach(pl => {
       if (pl.status === 'active') k.activePlans++;
-      k.outstanding += this.planStats(pl).remaining;
+      const st = this.planStats(pl);
+      k.outstanding += st.remaining;
+      k.saleValue += st.total;
+      k.collected += st.paidAmount;
       (pl.schedule || []).forEach(s => {
         const due = String(s.dueDate || '').slice(0, 10);
         if (s.paid) { if (String(s.paidDate || '').slice(0, 10) === date) k.receivedToday += this._cashPaid(s); return; }
@@ -8376,7 +8394,8 @@ export default class App extends React.Component {
           h('button', { onClick: () => this._saveReportLines(lines.filter(x => x.id !== l.id)), 'aria-label': 'Remove line', title: 'Remove', style: { height: 34, borderRadius: 8, background: '#fdecea', color: '#a4362b', fontWeight: 700 } }, '×'),
           l.accountId
             ? h('div', { className: 'mono', style: { gridColumn: '1 / 4', fontSize: 13, fontWeight: 700, color: '#0f6b4b', padding: '0 2px 4px' } }, this.fmtPKR(this.accountBalance(l.accountId)), h('span', { style: { fontFamily: 'inherit', fontWeight: 500, color: '#7a7663', fontSize: 11 } }, '  live balance from the app'))
-            : h('input', { type: 'number', inputMode: 'numeric', value: l.amount == null ? '' : l.amount, onChange: e => setLine(l.id, { amount: e.target.value === '' ? null : parseFloat(e.target.value) }), placeholder: 'Amount (Rs)', 'aria-label': (l.label || 'Line') + ' amount', style: { ...inp, gridColumn: '1 / 4', fontFamily: "'JetBrains Mono', monospace" } }),
+            : h('input', { type: 'number', inputMode: 'numeric', value: l.amount == null ? '' : l.amount, onChange: e => setLine(l.id, { amount: e.target.value === '' ? null : parseFloat(e.target.value) }), placeholder: 'Amount (Rs)', 'aria-label': (l.label || 'Line') + ' amount', style: { ...inp, gridColumn: '1 / 3', fontFamily: "'JetBrains Mono', monospace" } }),
+          l.accountId ? null : h('button', { onClick: () => this._lineToAccount(l), title: 'Make this a real account so its balance updates by itself', style: { gridColumn: '3 / 5', height: 34, borderRadius: 8, background: '#eaf5ee', color: '#0f6b4b', fontSize: 11.5, fontWeight: 700, border: '1px solid #b9dcc8' } }, '🏦 Make it an account'),
         )),
         h('button', { onClick: () => this._saveReportLines([...lines, { id: 'rl_' + Date.now().toString(36), label: '', group: 'Cash', accountId: null, amount: null }]), style: { alignSelf: 'flex-start', padding: '7px 12px', borderRadius: 8, background: '#f4f1e6', fontSize: 12, fontWeight: 700 } }, '+ Add line'),
         h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
@@ -8385,7 +8404,8 @@ export default class App extends React.Component {
         h('div', { style: { fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#5f6b5a', marginTop: 4 } }, 'THE DAY (FROM DAY BOOK)'),
         h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, stat('Work', d.day.work), stat('Expenses', d.day.expenses, '#a4362b'), stat('Cash', d.day.cash, '#0f6b4b')),
         h('div', { style: { fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#5f6b5a', marginTop: 4 } }, 'INSTALLMENTS'),
-        h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, stat('Due today', d.kpis.dueToday), stat('Upcoming 7d', d.kpis.upcoming7), stat('Overdue', d.kpis.overdue, '#a4362b'), stat('Outstanding', d.kpis.outstanding)),
+        h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, stat('Sale value', d.kpis.saleValue), stat('Collected', d.kpis.collected, '#0f6b4b'), stat('Still to collect', d.kpis.outstanding)),
+        h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, stat('Due today', d.kpis.dueToday), stat('Upcoming 7d', d.kpis.upcoming7), stat('Overdue', d.kpis.overdue, '#a4362b')),
         date !== this.todayStr() ? h('div', { style: { fontSize: 11, color: '#a26a10' } }, 'Account balances and installment status are as of now, not the end of that day.') : null,
         h('div', { style: { display: 'flex', gap: 8, marginTop: 4 } },
           h('button', { onClick: () => this.openPdfSheet(dailyReportHtml(d), { title: 'Daily report ' + this.fmtDate(date), text: dailyReportText(d) }), style: { flex: 2, height: 46, borderRadius: 12, background: '#0f6b4b', color: '#fff', fontWeight: 700, fontSize: 14 } }, '🧾 PDF / Send'),
