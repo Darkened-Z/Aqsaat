@@ -10,7 +10,7 @@ import { MODULE_KEYS, moduleOfRoute } from '../lib/modules';
 import { LoginCard, NewLoginFields, EditLoginFields, newLogin, ROLE_LABEL } from '../lib/ui/StaffLogin';
 import { Icon, icon } from '../lib/ui/icons';
 import { htmlToPdfFile, canShareFile, downloadFile, safeFileName } from '../lib/htmlPdf';
-import { planSlipHtml, udharSlipHtml, receiptSlipHtml, dailyReportHtml, dailyReportText, REPORT_GROUPS, DEFAULT_TAGLINE } from '../lib/slip';
+import { planSlipHtml, udharSlipHtml, receiptSlipHtml, dailyReportHtml, dailyReportText, REPORT_GROUPS, reportLineColor, DEFAULT_TAGLINE } from '../lib/slip';
 const AuditPanel = dynamic(() => import('./audit').then(m => m.Audit), { ssr: false, loading: panelLoading });
 const RecoveryPanel = dynamic(() => import('./recovery').then(m => m.Recovery), { ssr: false, loading: panelLoading });
 const AutomationPanel = dynamic(() => import('./automation').then(m => m.Automation), { ssr: false, loading: panelLoading });
@@ -8343,19 +8343,26 @@ export default class App extends React.Component {
         else if (due < date) k.overdue += s.amount;
       });
     });
-    let work = 0, expenses = 0;
+    const monthStart = date.slice(0, 8) + '01';
+    const byDay = {};
+    for (let c = new Date(monthStart + 'T00:00:00'); this._localDateStr(c) <= date; c.setDate(c.getDate() + 1)) byDay[this._localDateStr(c)] = { date: this._localDateStr(c), work: 0, expenses: 0 };
     this._buildTxList().forEach(tx => {
-      if (tx.date !== date || tx.source === 'udpi') return;
-      if (tx.source === 'plan') { work += tx.amount; return; }
+      const row = byDay[tx.date];
+      if (!row || tx.source === 'udpi') return;
+      if (tx.source === 'plan') { row.work += tx.amount; return; }
       if (tx.source !== 'ledger') return;
       const le = tx.ledgerEntry;
       if (le.udpiRef || le.category === 'Udhar' || le.category === 'Udhar Return') return;
-      if (le.type === 'income') work += tx.amount; else expenses += tx.amount;
+      if (le.type === 'income') row.work += tx.amount; else row.expenses += tx.amount;
     });
+    let run = 0;
+    const month = Object.values(byDay).map(r => { run += r.work - r.expenses; return { ...r, cash: r.work - r.expenses, running: run }; });
+    const monthTotal = month.reduce((a, r) => ({ work: a.work + r.work, expenses: a.expenses + r.expenses, cash: a.cash + r.cash }), { work: 0, expenses: 0, cash: 0 });
+    const { work, expenses } = byDay[date];
     const lines = this._reportLines().map(l => ({ ...l, amount: l.accountId ? this.accountBalance(l.accountId) : (Number(l.amount) || 0) }));
     return {
       shop: this._slipShop(), date, no: date.replace(/-/g, '').slice(2),
-      lines, day: { work, expenses, cash: work - expenses }, kpis: k,
+      lines, day: { work, expenses, cash: work - expenses }, month, monthTotal, kpis: k,
       by: this.state.me && this.state.me.name, generatedAt: this._slipStamp(),
     };
   };
@@ -8386,15 +8393,15 @@ export default class App extends React.Component {
           h('input', { type: 'date', value: date, max: this.todayStr(), onChange: e => e.target.value && this.setState({ dailyReport: { date: e.target.value } }), style: { ...inp, width: 150 } })),
         h('div', { style: { fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#5f6b5a' } }, 'BALANCES'),
         ...lines.map(l => h('div', { key: l.id, style: { display: 'grid', gridTemplateColumns: '1.4fr 0.8fr 1.1fr 30px', gap: 6, alignItems: 'center' } },
-          h('input', { value: l.label || '', onChange: e => setLine(l.id, { label: e.target.value }), placeholder: 'Name e.g. Meezan Bank', 'aria-label': 'Line name', style: inp }),
+          h('input', { value: l.label || '', onChange: e => setLine(l.id, { label: e.target.value }), placeholder: 'Name e.g. Meezan Bank', 'aria-label': 'Line name', style: { ...inp, color: reportLineColor(l), fontWeight: 700, borderLeft: '4px solid ' + reportLineColor(l) } }),
           h('select', { value: l.group || 'Cash', onChange: e => setLine(l.id, { group: e.target.value }), 'aria-label': 'Group', style: inp }, REPORT_GROUPS.map(g => h('option', { key: g, value: g }, g))),
           h('select', { value: l.accountId || '', onChange: e => setLine(l.id, { accountId: e.target.value || null }), 'aria-label': 'Source', style: { ...inp, display: accs.length ? '' : 'none' } },
             h('option', { value: '' }, 'Type amount'),
             accs.map(a => h('option', { key: a.id, value: a.id }, '= ' + a.name))),
           h('button', { onClick: () => this._saveReportLines(lines.filter(x => x.id !== l.id)), 'aria-label': 'Remove line', title: 'Remove', style: { height: 34, borderRadius: 8, background: '#fdecea', color: '#a4362b', fontWeight: 700 } }, '×'),
           l.accountId
-            ? h('div', { className: 'mono', style: { gridColumn: '1 / 4', fontSize: 13, fontWeight: 700, color: '#0f6b4b', padding: '0 2px 4px' } }, this.fmtPKR(this.accountBalance(l.accountId)), h('span', { style: { fontFamily: 'inherit', fontWeight: 500, color: '#7a7663', fontSize: 11 } }, '  live balance from the app'))
-            : h('input', { type: 'number', inputMode: 'numeric', value: l.amount == null ? '' : l.amount, onChange: e => setLine(l.id, { amount: e.target.value === '' ? null : parseFloat(e.target.value) }), placeholder: 'Amount (Rs)', 'aria-label': (l.label || 'Line') + ' amount', style: { ...inp, gridColumn: '1 / 3', fontFamily: "'JetBrains Mono', monospace" } }),
+            ? h('div', { className: 'mono', style: { gridColumn: '1 / 4', fontSize: 13, fontWeight: 700, color: reportLineColor(l), padding: '0 2px 4px' } }, this.fmtPKR(this.accountBalance(l.accountId)), h('span', { style: { fontFamily: 'inherit', fontWeight: 500, color: '#7a7663', fontSize: 11 } }, '  live balance from the app'))
+            : h('input', { type: 'number', inputMode: 'numeric', value: l.amount == null ? '' : l.amount, onChange: e => setLine(l.id, { amount: e.target.value === '' ? null : parseFloat(e.target.value) }), placeholder: 'Amount (Rs)', 'aria-label': (l.label || 'Line') + ' amount', style: { ...inp, gridColumn: '1 / 3', fontFamily: "'JetBrains Mono', monospace", color: reportLineColor(l), fontWeight: 700 } }),
           l.accountId ? null : h('button', { onClick: () => this._lineToAccount(l), title: 'Make this a real account so its balance updates by itself', style: { gridColumn: '3 / 5', height: 34, borderRadius: 8, background: '#eaf5ee', color: '#0f6b4b', fontSize: 11.5, fontWeight: 700, border: '1px solid #b9dcc8' } }, '🏦 Make it an account'),
         )),
         h('button', { onClick: () => this._saveReportLines([...lines, { id: 'rl_' + Date.now().toString(36), label: '', group: 'Cash', accountId: null, amount: null }]), style: { alignSelf: 'flex-start', padding: '7px 12px', borderRadius: 8, background: '#f4f1e6', fontSize: 12, fontWeight: 700 } }, '+ Add line'),
@@ -8403,6 +8410,20 @@ export default class App extends React.Component {
           stat('Total', total, '#0f6b4b')),
         h('div', { style: { fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#5f6b5a', marginTop: 4 } }, 'THE DAY (FROM DAY BOOK)'),
         h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, stat('Work', d.day.work), stat('Expenses', d.day.expenses, '#a4362b'), stat('Cash', d.day.cash, '#0f6b4b')),
+        d.month.length > 1 ? h('div', { style: { fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#5f6b5a', marginTop: 4 } }, 'MONTH SO FAR · ' + d.month.length + ' DAYS') : null,
+        d.month.length > 1 ? h('div', { style: { border: '1px solid #ece8dc', borderRadius: 12, overflow: 'hidden', flexShrink: 0 } },
+          h('div', { style: { maxHeight: 260, overflowY: 'auto' } },
+            h('table', { style: { width: '100%', borderCollapse: 'collapse', fontSize: 12 } },
+              h('thead', {}, h('tr', { style: { background: '#f8f6ef', position: 'sticky', top: 0 } }, ['Date', 'Work', 'Expenses', 'Cash', 'Month cash'].map((t, i) => h('th', { key: t, style: { padding: '7px 8px', textAlign: i ? 'right' : 'left', fontSize: 10, color: '#7a7663', textTransform: 'uppercase', letterSpacing: '0.04em' } }, t)))),
+              h('tbody', {}, d.month.slice().reverse().map(r => h('tr', { key: r.date, style: { borderTop: '1px solid #f2eee2', background: r.date === date ? '#eef4ef' : '#fff', fontWeight: r.date === date ? 700 : 400 } },
+                h('td', { style: { padding: '6px 8px' } }, new Date(r.date + 'T00:00:00').toLocaleDateString('en', { day: '2-digit', month: 'short' })),
+                h('td', { className: 'mono', style: { padding: '6px 8px', textAlign: 'right' } }, this.fmtPKR(r.work).replace('Rs ', '')),
+                h('td', { className: 'mono', style: { padding: '6px 8px', textAlign: 'right', color: '#a4362b' } }, r.expenses ? this.fmtPKR(r.expenses).replace('Rs ', '') : '—'),
+                h('td', { className: 'mono', style: { padding: '6px 8px', textAlign: 'right' } }, this.fmtPKR(r.cash).replace('Rs ', '')),
+                h('td', { className: 'mono', style: { padding: '6px 8px', textAlign: 'right', color: '#0f6b4b' } }, this.fmtPKR(r.running).replace('Rs ', ''))))))),
+          h('div', { style: { display: 'flex', justifyContent: 'space-between', padding: '8px 10px', background: '#f8f6ef', fontSize: 12, fontWeight: 700, borderTop: '1px solid #ece8dc' } },
+            h('span', {}, 'Month: work ' + this.fmtPKR(d.monthTotal.work) + ' · exp ' + this.fmtPKR(d.monthTotal.expenses)),
+            h('span', { style: { color: '#0f6b4b' } }, 'Cash ' + this.fmtPKR(d.monthTotal.cash)))) : null,
         h('div', { style: { fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#5f6b5a', marginTop: 4 } }, 'INSTALLMENTS'),
         h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, stat('Sale value', d.kpis.saleValue), stat('Collected', d.kpis.collected, '#0f6b4b'), stat('Still to collect', d.kpis.outstanding)),
         h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, stat('Due today', d.kpis.dueToday), stat('Upcoming 7d', d.kpis.upcoming7), stat('Overdue', d.kpis.overdue, '#a4362b')),
