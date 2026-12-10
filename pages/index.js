@@ -8242,7 +8242,7 @@ export default class App extends React.Component {
       guarantor: { name: g.name, phone: g.phone, cnic: g.cnic },
       soldBy: pl.soldBy, agreementAt: pl.agreement && pl.agreement.signedAt, generatedAt: this._slipStamp(),
     });
-    this.openPdfSheet(html, { title: 'Slip ' + no + ' — ' + c.name, text: this._slipShop().name + ' — Installment slip ' + no + '\n' + c.name + ' · ' + (p.name || '') });
+    this.openPdfSheet(html, { phone: c.phone, title: 'Slip ' + no + ' — ' + c.name, text: this._slipShop().name + ' — Installment slip ' + no + '\n' + c.name + ' · ' + (p.name || '') });
   };
 
   openUdharSlip = (entryId) => {
@@ -8265,7 +8265,7 @@ export default class App extends React.Component {
       returnedAmount: u.returnedAmount || 0, returned: !!u.returned, partials: u.partialReturns || [],
       partyBalance: bal, photo: u.photo || '', generatedAt: this._slipStamp(),
     });
-    this.openPdfSheet(html, { title: 'Udhar slip ' + no + ' — ' + u.person, text: this._slipShop().name + ' — Udhar slip ' + no + '\n' + u.person + ' · ' + this.fmtPKR(u.amount) });
+    this.openPdfSheet(html, { phone: this._getUdharPersonPhone(u.person), title: 'Udhar slip ' + no + ' — ' + u.person, text: this._slipShop().name + ' — Udhar slip ' + no + '\n' + u.person + ' · ' + this.fmtPKR(u.amount) });
   };
 
   openReceiptSlip = (r) => {
@@ -8283,15 +8283,15 @@ export default class App extends React.Component {
       next: st.next ? { dueDate: st.next.dueDate, amount: st.next.amount } : null,
       generatedAt: this._slipStamp(),
     });
-    this.openPdfSheet(html, { title: 'Receipt ' + r.receiptNo + ' — ' + ((r.customer && r.customer.name) || ''), text: this._slipShop().name + ' — Payment receipt ' + r.receiptNo });
+    this.openPdfSheet(html, { phone: r.customer && r.customer.phone, title: 'Receipt ' + r.receiptNo + ' — ' + ((r.customer && r.customer.name) || ''), text: this._slipShop().name + ' — Payment receipt ' + r.receiptNo });
   };
 
-  openPdfSheet = async (baseHtml, { title, text, sigs } = {}) => {
+  openPdfSheet = async (baseHtml, { title, text, sigs, phone } = {}) => {
     const name = safeFileName(title);
     const html = applySignatures(baseHtml, sigs);
     if (this.state.pdfSheet && this.state.pdfSheet.viewUrl) URL.revokeObjectURL(this.state.pdfSheet.viewUrl);
     const viewUrl = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
-    this.setState({ pdfSheet: { busy: true, title: title || 'Document', viewUrl, text: text || '', baseHtml, sigs: sigs || {}, places: signPlaces(baseHtml) } });
+    this.setState({ pdfSheet: { busy: true, title: title || 'Document', viewUrl, text: text || '', phone: phone || '', baseHtml, sigs: sigs || {}, places: signPlaces(baseHtml) } });
     try {
       const file = await htmlToPdfFile(html, name);
       if (!this.state.pdfSheet) return;
@@ -8470,7 +8470,7 @@ export default class App extends React.Component {
       const v = this._signPad.current && this._signPad.current.value();
       if (!v) { alert('Sign in the box first. / پہلے دستخط کریں'); return; }
       this.setState({ slipSign: null });
-      this.openPdfSheet(ps.baseHtml, { title: ps.title, text: ps.text, sigs: { ...ps.sigs, [place.i]: v } });
+      this.openPdfSheet(ps.baseHtml, { title: ps.title, text: ps.text, phone: ps.phone, sigs: { ...ps.sigs, [place.i]: v } });
     };
     const b = (label, onClick, primary) => h('button', { type: 'button', onClick, style: { flex: 1, height: 48, borderRadius: 12, border: primary ? 0 : '1px solid #e3dfd0', background: primary ? '#0f6b4b' : '#ffffff', color: primary ? '#ffffff' : '#1a2b1f', fontWeight: 800, fontSize: 15 } }, label);
     return h('div', { role: 'dialog', 'aria-modal': true, 'aria-label': 'Sign', style: { position: 'fixed', inset: 0, background: 'rgba(26,43,31,0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 70, padding: 12 } },
@@ -8488,6 +8488,16 @@ export default class App extends React.Component {
       try { await navigator.share({ files: [ps.file], title: ps.title, text: ps.text ? ps.text.slice(0, 900) : ps.title }); }
       catch (e) { if (e && e.name !== 'AbortError') downloadFile(ps.file); }
     };
+    // WhatsApp (and WA Business) desktop apps aren't in the Windows share menu,
+    // so on a computer: save the PDF, then open the chat for the file to be dropped in.
+    const desktop = typeof navigator !== 'undefined' && !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+    const sendDesktopWa = () => {
+      downloadFile(ps.file);
+      const num = this._waPhone(ps.phone);
+      const q = [num && 'phone=' + num, ps.text && 'text=' + encodeURIComponent(ps.text.slice(0, 900))].filter(Boolean).join('&');
+      const a = document.createElement('a'); a.href = 'whatsapp://send' + (q ? '?' + q : ''); document.body.appendChild(a); a.click(); a.remove();
+      this.setState({ pdfSheet: { ...ps, waHint: true } });
+    };
     const viewUrl = ps.viewUrl;
     const btn = (label, onClick, primary, extra) => h('button', { type: 'button', onClick, style: { width: '100%', height: 48, borderRadius: 12, border: primary ? 0 : '1px solid #e3dfd0', background: primary ? '#0f6b4b' : '#ffffff', color: primary ? '#ffffff' : '#1a2b1f', fontWeight: 700, fontSize: 14, ...(extra || {}) } }, label);
     return h('div', { role: 'dialog', 'aria-modal': true, 'aria-label': 'Share PDF', onClick: e => { if (e.target === e.currentTarget && !ps.busy) close(); }, style: { position: 'fixed', inset: 0, background: 'rgba(26,43,31,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 60, padding: 16 } },
@@ -8502,7 +8512,10 @@ export default class App extends React.Component {
             style: { flex: '1 1 30%', minHeight: 40, padding: '6px 8px', borderRadius: 10, fontWeight: 700, fontSize: 12.5, border: ps.sigs[pl.i] ? '1px solid #bfe0cc' : '1.5px dashed #0f6b4b', background: ps.sigs[pl.i] ? '#eaf5ee' : '#ffffff', color: '#0f6b4b' } },
             (ps.sigs[pl.i] ? '✓ ' : '✍️ ') + pl.label))) : null,
         ps.busy ? h('div', { style: { height: 6, borderRadius: 3, background: '#ece8dc', overflow: 'hidden' } }, h('div', { className: 'pdf-progress', style: { height: '100%', width: '40%', background: '#0f6b4b', borderRadius: 3 } })) : null,
-        !ps.busy && ps.file && ps.canShare ? btn('Send PDF (WhatsApp…) / بھیجیں', send, true, { background: '#25D366' }) : null,
+        !ps.busy && ps.file && desktop ? btn('WhatsApp (laptop app) / واٹس ایپ', sendDesktopWa, true, { background: '#25D366' }) : null,
+        ps.waHint ? h('div', { style: { fontSize: 12.5, lineHeight: 1.5, background: '#eaf5ee', color: '#0f6b4b', borderRadius: 10, padding: '8px 10px' } },
+          'PDF saved to Downloads. In WhatsApp, drag it into the chat (or 📎 → Document → Downloads).', h('br'), 'پی ڈی ایف ڈاؤن لوڈ ہو گئی — واٹس ایپ چیٹ میں کھینچ کر ڈالیں') : null,
+        !ps.busy && ps.file && ps.canShare ? btn(desktop ? 'Share… / شیئر' : 'Send PDF (WhatsApp…) / بھیجیں', send, !desktop, desktop ? null : { background: '#25D366' }) : null,
         !ps.busy && ps.file ? btn('Download PDF / ڈاؤن لوڈ', () => downloadFile(ps.file), !ps.canShare) : null,
         h('a', { href: viewUrl, target: '_blank', rel: 'noopener', style: { display: 'flex', alignItems: 'center', justifyContent: 'center', height: 48, borderRadius: 12, border: '1px solid #e3dfd0', color: '#1a2b1f', fontWeight: 700, fontSize: 14, textDecoration: 'none' } }, 'View / Print'),
         btn(ps.busy ? 'Cancel' : 'Close', close, false, { border: 0, background: '#f4f1e6' }),
