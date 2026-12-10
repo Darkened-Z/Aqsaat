@@ -2029,8 +2029,11 @@ export default class App extends React.Component {
     const pl = this.state.plans.find(p => p.id === planId);
     if (!pl) return;
     const s = pl.schedule.find(x => x.n === installmentN) || pl.schedule.find(x => !x.paid);
+    // Only preselect an account that is still in the list: a plan made with an
+    // account that has since gone would otherwise file the payment under it
+    // with no button lit and no way to see it.
     const accs = this.getAccounts();
-    this.setState({ paymentModalOpen: true, paymentContext: { planId, installmentN: s ? s.n : null }, paymentAmount: s ? String(s.amount) : '', paymentAccountId: (s && s.accountId) || pl.accountId || (accs.length > 0 ? accs[0].id : '') });
+    this.setState({ paymentModalOpen: true, paymentContext: { planId, installmentN: s ? s.n : null }, paymentAmount: s ? String(s.amount) : '', paymentAccountId: [s && s.accountId, pl.accountId].find(id => id && accs.some(a => a.id === id)) || (accs.length > 0 ? accs[0].id : '') });
   }
   closePayment = () => this.setState({ paymentModalOpen: false, paymentContext: null });
   confirmPayment = () => {
@@ -8325,19 +8328,16 @@ export default class App extends React.Component {
     this.setState({ settings: { ...this.state.settings, accounts, dailyReport: { ...(this.state.settings.dailyReport || {}), lines, updatedAt: new Date().toISOString() } } });
   };
 
-  // Work / Expenses on the sheet are the cash drawer's: Cash in Hand unless the
-  // owner picks another account (or all) on the report.
-  _reportDayAccount = () => {
-    const saved = (this.state.settings.dailyReport || {}).dayAccount;
-    if (saved === 'all') return null;
-    const accs = this.getAccounts();
-    const hit = accs.find(a => a.id === saved) || accs.find(a => /cash\s*in\s*hand/i.test(a.name)) || accs.find(a => /^cash/i.test(a.name));
-    return hit ? hit.id : null;
+  // Work on the sheet is the profit booked on plans sold that day, counted the
+  // way the Reports "plan profit" chart counts it (report month wins).
+  _planProfitDay = (pl) => {
+    const created = this._planCreatedStr(pl);
+    if (pl.reportMonth && pl.reportMonth !== created.slice(0, 7)) return pl.reportMonth + '-01';
+    return created;
   };
+  _planProfit = (pl) => Math.max(0, (pl.schedule || []).reduce((a, x) => a + (x.amount || 0), 0) - Math.max(0, (pl.total || 0) - (pl.down || 0)));
 
   _dailyReportData = (date) => {
-    const dayAcc = this._reportDayAccount();
-    const dayAccName = dayAcc ? (this.getAccounts().find(a => a.id === dayAcc) || {}).name : 'All accounts';
     const add7 = new Date(date + 'T00:00:00'); add7.setDate(add7.getDate() + 7);
     const weekEnd = this._localDateStr(add7);
     const k = { dueToday: 0, receivedToday: 0, upcoming7: 0, overdue: 0, outstanding: 0, activePlans: 0, saleValue: 0, collected: 0 };
@@ -8358,18 +8358,12 @@ export default class App extends React.Component {
     const monthStart = date.slice(0, 8) + '01';
     const byDay = {};
     for (let c = new Date(monthStart + 'T00:00:00'); this._localDateStr(c) <= date; c.setDate(c.getDate() + 1)) byDay[this._localDateStr(c)] = { date: this._localDateStr(c), work: 0, expenses: 0 };
-    this._buildTxList().forEach(tx => {
-      const row = byDay[tx.date];
-      if (!row || tx.source === 'udpi' || (dayAcc && tx.accountId !== dayAcc)) return;
-      if (tx.source === 'plan') { row.work += tx.amount; return; }
-      if (tx.source !== 'ledger') return;
-      const le = tx.ledgerEntry;
-      if (le.udpiRef || le.category === 'Udhar' || le.category === 'Udhar Return') return;
-      // Work is plan money only; everything else on the ledger nets into
-      // Expenses the way the Ledger's "This month net" card does it.
-      if (le.category === 'Down Payment') { if (le.type === 'income') row.work += tx.amount; return; }
-      if (le.category === 'Product Cost') return;
-      row.expenses += le.type === 'income' ? -tx.amount : tx.amount;
+    this.activePlans().forEach(pl => { const row = byDay[this._planProfitDay(pl)]; if (row) row.work += this._planProfit(pl); });
+    // Expenses are the ledger net, as on the Ledger's "This month net" card.
+    this.activeLedger().forEach(le => {
+      const row = byDay[le.date];
+      if (!row || le.udpiRef || le.category === 'Udhar' || le.category === 'Udhar Return' || this._isPlanLedgerEntry(le)) return;
+      row.expenses += le.type === 'income' ? -le.amount : le.amount;
     });
     let run = 0;
     const month = Object.values(byDay).map(r => { run += r.work - r.expenses; return { ...r, cash: r.work - r.expenses, running: run }; });
@@ -8378,8 +8372,9 @@ export default class App extends React.Component {
     const lines = this._reportLines().map(l => ({ ...l, amount: l.accountId ? this.accountBalance(l.accountId) : (Number(l.amount) || 0) }));
     return {
       shop: this._slipShop(), date, no: date.replace(/-/g, '').slice(2),
-      lines, day: { work, expenses, cash: work - expenses }, month, monthTotal, dayAccName, kpis: k,
+      lines, day: { work, expenses, cash: work - expenses }, month, monthTotal, kpis: k,
       by: this.state.me && this.state.me.name, generatedAt: this._slipStamp(),
+      time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
     };
   };
 
@@ -8424,11 +8419,7 @@ export default class App extends React.Component {
         h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
           ...REPORT_GROUPS.map(g => stat(g, d.lines.filter(l => l.group === g).reduce((a, l) => a + l.amount, 0))),
           stat('Total', total, '#0f6b4b')),
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 } },
-          h('div', { style: { flex: 1, fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#5f6b5a' } }, 'THE DAY · WORK & EXPENSES OF'),
-          h('select', { value: this._reportDayAccount() || 'all', onChange: e => this.setState({ settings: { ...this.state.settings, dailyReport: { ...(this.state.settings.dailyReport || {}), lines, dayAccount: e.target.value, updatedAt: new Date().toISOString() } } }), 'aria-label': 'Account for work and expenses', style: { ...inp, width: 170 } },
-            accs.map(a => h('option', { key: a.id, value: a.id }, a.name)),
-            h('option', { value: 'all' }, 'All accounts'))),
+        h('div', { style: { fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#5f6b5a', marginTop: 4 } }, 'THE DAY · WORK = PROFIT ON PLANS SOLD, EXPENSES = LEDGER NET'),
         h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, stat('Work', d.day.work), stat('Expenses', -d.day.expenses, d.day.expenses > 0 ? '#a4362b' : '#0f6b4b'), stat('Cash', d.day.cash, '#0f6b4b')),
         d.month.length > 1 ? h('div', { style: { fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#5f6b5a', marginTop: 4 } }, 'MONTH SO FAR · ' + d.month.length + ' DAYS') : null,
         d.month.length > 1 ? h('div', { style: { border: '1px solid #ece8dc', borderRadius: 12, overflow: 'hidden', flexShrink: 0 } },
