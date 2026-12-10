@@ -8355,9 +8355,13 @@ export default class App extends React.Component {
         else if (due < date) k.overdue += s.amount;
       });
     });
+    // The month table always shows the whole month up to today (or its last
+    // day for a past month), whichever day is picked; the picked day is highlighted.
     const monthStart = date.slice(0, 8) + '01';
+    const lastOfMonth = new Date(monthStart + 'T00:00:00'); lastOfMonth.setMonth(lastOfMonth.getMonth() + 1, 0);
+    const monthEnd = [this._localDateStr(lastOfMonth), this.todayStr()].sort()[0];
     const byDay = {};
-    for (let c = new Date(monthStart + 'T00:00:00'); this._localDateStr(c) <= date; c.setDate(c.getDate() + 1)) byDay[this._localDateStr(c)] = { date: this._localDateStr(c), work: 0, expenses: 0 };
+    for (let c = new Date(monthStart + 'T00:00:00'); this._localDateStr(c) <= monthEnd; c.setDate(c.getDate() + 1)) byDay[this._localDateStr(c)] = { date: this._localDateStr(c), work: 0, expenses: 0 };
     this.activePlans().forEach(pl => { const row = byDay[this._planProfitDay(pl)]; if (row) row.work += this._planProfit(pl); });
     // Expenses are the ledger net, as on the Ledger's "This month net" card.
     this.activeLedger().forEach(le => {
@@ -8433,7 +8437,7 @@ export default class App extends React.Component {
                 h('td', { className: 'mono', style: { padding: '6px 8px', textAlign: 'right' } }, this.fmtPKR(r.cash).replace('Rs ', '')),
                 h('td', { className: 'mono', style: { padding: '6px 8px', textAlign: 'right', color: '#0f6b4b' } }, this.fmtPKR(r.running).replace('Rs ', ''))))))),
           h('div', { style: { display: 'flex', justifyContent: 'space-between', padding: '8px 10px', background: '#f8f6ef', fontSize: 12, fontWeight: 700, borderTop: '1px solid #ece8dc' } },
-            h('span', {}, 'Month: work ' + this.fmtPKR(d.monthTotal.work) + ' · exp ' + this.fmtPKR(-d.monthTotal.expenses)),
+            h('span', {}, 'Month: work ' + this.fmtPKR(d.monthTotal.work) + ' · ', h('span', { style: { color: '#a4362b' } }, 'exp ' + this.fmtPKR(-d.monthTotal.expenses))),
             h('span', { style: { color: '#0f6b4b' } }, 'Cash ' + this.fmtPKR(d.monthTotal.cash)))) : null,
         h('div', { style: { fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#5f6b5a', marginTop: 4 } }, 'INSTALLMENTS'),
         h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, stat('Sale value', d.kpis.saleValue), stat('Collected', d.kpis.collected, '#0f6b4b'), stat('Still to collect', d.kpis.outstanding)),
