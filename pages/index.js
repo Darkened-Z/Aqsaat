@@ -8206,7 +8206,7 @@ export default class App extends React.Component {
       tagline: slip.tagline || DEFAULT_TAGLINE,
       address: slip.address || st.city || '',
       contacts: Array.isArray(slip.contacts) ? slip.contacts : fallback,
-      logoUrl: window.location.origin + '/logo-mark-white.svg',
+      logoUrl: window.location.origin + '/logo-mark-white.png',
     };
   };
   _slipStamp = () => new Date().toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -8309,7 +8309,7 @@ export default class App extends React.Component {
       if (html.includes(SHARE_SLOT)) {
         const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
         if (!this.state.pdfSheet) return;
-        shareViewUrl = URL.createObjectURL(new Blob([withShareButton(html, dataUrl, file.name, text || title)], { type: 'text/html' }));
+        shareViewUrl = URL.createObjectURL(new Blob([withShareButton(html, dataUrl, file.name, text)], { type: 'text/html' }));
         URL.revokeObjectURL(viewUrl);
       }
       this.setState({ pdfSheet: { ...this.state.pdfSheet, busy: false, file, canShare: canShareFile(file), viewUrl: shareViewUrl } });
@@ -8463,7 +8463,7 @@ export default class App extends React.Component {
         h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, stat('Due today', d.kpis.dueToday), stat('Upcoming 7d', d.kpis.upcoming7), stat('Overdue', d.kpis.overdue, '#a4362b')),
         date !== this.todayStr() ? h('div', { style: { fontSize: 11, color: '#a26a10' } }, 'Account balances and installment status are as of now, not the end of that day.') : null,
         h('div', { style: { display: 'flex', gap: 8, marginTop: 4 } },
-          h('button', { onClick: () => this.openPdfSheet(dailyReportHtml(d), { title: 'Daily report ' + this.fmtDate(date), text: dailyReportText(d) }), style: { flex: 2, height: 46, borderRadius: 12, background: '#0f6b4b', color: '#fff', fontWeight: 700, fontSize: 14 } }, '🧾 PDF / Send'),
+          h('button', { onClick: () => this.openPdfSheet(dailyReportHtml(d), { title: 'Daily report ' + this.fmtDate(date) }), style: { flex: 2, height: 46, borderRadius: 12, background: '#0f6b4b', color: '#fff', fontWeight: 700, fontSize: 14 } }, '🧾 PDF / Send'),
           h('button', { onClick: copy, style: { flex: 1, height: 46, borderRadius: 12, background: '#f4f1e6', fontWeight: 700, fontSize: 13 } }, this.state.dailyReport.copied ? '✓ Copied' : 'Copy text'),
           h('button', { onClick: close, style: { flex: 1, height: 46, borderRadius: 12, background: '#fff', border: '1px solid #e3dfd0', fontWeight: 700, fontSize: 13 } }, 'Close')),
       ));
@@ -8495,7 +8495,7 @@ export default class App extends React.Component {
     const ps = this.state.pdfSheet;
     const close = () => { if (ps.viewUrl) URL.revokeObjectURL(ps.viewUrl); this.setState({ pdfSheet: null }); };
     const send = async () => {
-      try { await navigator.share({ files: [ps.file], title: ps.title, text: ps.text ? ps.text.slice(0, 900) : ps.title }); }
+      try { await navigator.share({ files: [ps.file], title: ps.title, ...(ps.text ? { text: ps.text.slice(0, 900) } : {}) }); }
       catch (e) { if (e && e.name !== 'AbortError') downloadFile(ps.file); }
     };
     // WhatsApp (and WA Business) desktop apps aren't in the Windows share menu,
