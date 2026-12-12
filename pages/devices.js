@@ -704,14 +704,16 @@ export default class Devices extends React.Component {
 
   renderBilling = (list) => {
     const now = new Date();
-    const curKey = now.toISOString().slice(0, 7);
+    // Local (PKT) months: a phone set up just after midnight on the 1st belongs to the new month.
+    const monthKey = (dt) => dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0');
+    const curKey = monthKey(now);
     const sel = this.state.billMonth || curKey;
     const rate = RATE_PER_DEVICE;
 
     // Count registrations by the month each device was created (deleted excluded).
     const billable = list.filter(d => this.catOf(d) !== 'deleted' && d.created);
     const byMonth = {};
-    billable.forEach(d => { const k = new Date(d.created).toISOString().slice(0, 7); byMonth[k] = (byMonth[k] || 0) + 1; });
+    billable.forEach(d => { const k = monthKey(new Date(d.created)); byMonth[k] = (byMonth[k] || 0) + 1; });
 
     // Month list from the earliest registration up to this month, newest first.
     const existing = Object.keys(byMonth).sort();
@@ -732,6 +734,7 @@ export default class Devices extends React.Component {
     const left = (k) => Math.max(0, (byMonth[k] || 0) * rate - ((pay(k) || {}).amount || 0));
     const paidTotal = Object.values(bill.payments).reduce((a, p) => a + p.amount, 0);
     const dueTotal = months.reduce((a, k) => a + left(k), 0);
+    const dueMonths = months.filter(k => left(k) > 0);
     const when = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
     const status = (k, big) => {
       const p = pay(k), owed = (byMonth[k] || 0) * rate;
@@ -749,13 +752,17 @@ export default class Devices extends React.Component {
       <div>
         <div style={{ background: '#fff', border: '1px solid ' + C2.line, borderRadius: 8, padding: 18, marginBottom: 16 }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end', marginBottom: 16 }}>
-            <div>
-              <div style={{ fontSize: 12, color: C2.mut, marginBottom: 4 }}>Month</div>
-              <select value={sel} onChange={e => this.setState({ billMonth: e.target.value })} style={{ border: '1px solid ' + C2.line, borderRadius: 10, padding: '9px 12px', fontSize: 14, background: '#fdfcf8', minWidth: 170 }}>
-                {months.map(k => <option key={k} value={k}>{label(k)}{k === curKey ? ' (this month)' : ''}</option>)}
-              </select>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {months.map(k => {
+                const on = k === sel, paid = pay(k) && !left(k), owed = (byMonth[k] || 0) * rate;
+                return (
+                  <button key={k} onClick={() => this.setState({ billMonth: k === curKey ? '' : k })} style={{ padding: '8px 14px', borderRadius: 10, border: '1px solid ' + (on ? C2.green : C2.line), background: on ? C2.green : '#fff', color: on ? '#fff' : C2.ink, fontWeight: 700, fontSize: 13, cursor: 'pointer' }}>
+                    {k === curKey ? 'This month · ' : ''}{label(k)}
+                    <span style={{ marginLeft: 6, fontSize: 11.5, fontWeight: 800, color: on ? '#fff' : paid ? C2.green : owed ? C2.amber : C2.mut }}>{paid ? '✓ Paid' : owed ? 'Due' : '—'}</span>
+                  </button>
+                );
+              })}
             </div>
-            <button onClick={() => this.setState({ billMonth: '' })} style={{ padding: '9px 14px', borderRadius: 10, background: sel === curKey ? C2.green : '#fff', color: sel === curKey ? '#fff' : C2.ink, border: '1px solid ' + (sel === curKey ? C2.green : C2.line), fontWeight: 600, fontSize: 13, cursor: 'pointer' }}>This month</button>
             <div style={{ marginLeft: 'auto', textAlign: 'right' }}>
               <div style={{ fontSize: 12, color: C2.mut, marginBottom: 4 }}>Rate per device (one-time)</div>
               <div style={{ fontSize: 16, fontWeight: 800, color: C2.ink }}>{money(rate)}</div>
@@ -776,7 +783,7 @@ export default class Devices extends React.Component {
               <div style={{ fontSize: 30, fontWeight: 800, color: C2.ink }}>{total}</div>
             </div>
             <div style={{ background: dueTotal ? '#fff' : '#e8f5ee', border: '1px solid ' + (dueTotal ? C2.line : '#bfe3cf'), borderRadius: 8, padding: 16 }}>
-              <div style={{ fontSize: 12, color: C2.mut, marginBottom: 4 }}>{dueTotal ? 'Still due (all months)' : 'All paid up'}</div>
+              <div style={{ fontSize: 12, color: C2.mut, marginBottom: 4 }}>{dueTotal ? 'Still due — ' + dueMonths.map(label).join(', ') : 'All paid up'}</div>
               <div style={{ fontSize: 30, fontWeight: 800, color: dueTotal ? C2.amber : C2.green }}>{dueTotal ? money(dueTotal) : '🎉 ✓'}</div>
               <div style={{ fontSize: 11.5, color: C2.mut, marginTop: 4 }}>Paid so far {money(paidTotal)}</div>
             </div>
