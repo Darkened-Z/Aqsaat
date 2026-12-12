@@ -4706,7 +4706,7 @@ export default class App extends React.Component {
             slip.photo ? h('button', { type: 'button', onClick: () => setSlip({ photo: '' }), style: { padding: '7px 10px', borderRadius: 8, background: '#fdecea', color: '#a4362b', fontSize: 12, fontWeight: 700 } }, '✕') : null),
           h('div', { key: 'stp', style: { padding: '10px 0 0', borderTop: '1px solid #f2eee2' } },
             h('div', { style: { fontSize: 13, fontWeight: 600, marginBottom: 2 } }, '🔵 Stamps ', h('span', { className: 'ur', style: { fontSize: 12, fontWeight: 400, color: '#7a7663' } }, 'مہر')),
-            h('div', { style: { fontSize: 11.5, color: '#7a7663', marginBottom: 6 } }, 'One stamp per manager in the header above. Grey text is used unless you type over it.'),
+            h('div', { style: { fontSize: 11.5, color: '#7a7663', marginBottom: 6 } }, 'One stamp per manager, and one for the first contact alone. Grey text is used unless you type over it.'),
             ...autoStamps.map((a, k) => h('div', { key: 'sk' + k, style: { border: '1.5px dashed #2b45b8', borderRadius: 10, padding: '8px 10px 2px', marginBottom: 8 } },
               h('div', { style: { fontSize: 12, fontWeight: 800, color: '#2b45b8', marginBottom: 6 } }, 'Stamp · ' + a.label),
               ...[0, 1, 2, 3].map(i => h('input', { key: i, value: typed[k][i], onChange: e => setStampLine(k, i, e.target.value), placeholder: a.lines[i] || '', style: { ...cell, marginBottom: 6, fontWeight: i === 0 ? 800 : 500, color: '#2b45b8' } }))))),
@@ -8246,9 +8246,11 @@ export default class App extends React.Component {
     const contacts = (Array.isArray(slip.contacts) ? slip.contacts : [{ role: 'Proprietor', name: st.ownerName || '', phone: st.shopPhone || '' }]).filter(c => c && c.name);
     const line = (c) => (c.role ? c.role + ': ' : '') + c.name + (c.phone ? ' ' + fmtPhone(c.phone) : '');
     const top = [(st.businessName || '').trim() || st.shopName || '', slip.address || st.city || ''];
+    const first = (c) => String(c.name).trim().split(/\s+/)[0];
     const [prop, ...rest] = contacts;
-    if (!rest.length) return [{ label: 'Stamp', lines: [...top, ...(prop ? [line(prop)] : [])] }];
-    return rest.map(c => ({ label: String(c.name).trim().split(/\s+/)[0], lines: [...top, line(prop), line(c)] }));
+    if (!prop) return [{ label: 'Stamp', lines: top }];
+    // Managers first so their stamps keep the slots any Settings edits were saved in.
+    return [...rest.map(c => ({ label: first(c), lines: [...top, line(prop), line(c)] })), { label: first(prop), lines: [...top, line(prop)] }];
   };
   _stampSets = () => {
     const custom = ((this.state.settings || {}).slip || {}).stamps;
