@@ -11,7 +11,7 @@ import { LoginCard, NewLoginFields, EditLoginFields, newLogin, ROLE_LABEL } from
 import { Icon, icon } from '../lib/ui/icons';
 import SignPad from '../lib/ui/SignPad';
 import { htmlToPdfFile, canShareFile, downloadFile, safeFileName } from '../lib/htmlPdf';
-import { planSlipHtml, udharSlipHtml, receiptSlipHtml, dailyReportHtml, dailyReportText, REPORT_GROUPS, reportLineColor, DEFAULT_TAGLINE, SHARE_SLOT, withShareButton, signPlaces, applySignatures } from '../lib/slip';
+import { planSlipHtml, udharSlipHtml, receiptSlipHtml, dailyReportHtml, dailyReportText, REPORT_GROUPS, reportLineColor, DEFAULT_TAGLINE, SHARE_SLOT, withShareButton, signPlaces, applySignatures, hasStamp, setStamp, copyLabelOf, setCopyLabel, COPY_LABELS, fmtPhone } from '../lib/slip';
 const AuditPanel = dynamic(() => import('./audit').then(m => m.Audit), { ssr: false, loading: panelLoading });
 const RecoveryPanel = dynamic(() => import('./recovery').then(m => m.Recovery), { ssr: false, loading: panelLoading });
 const AutomationPanel = dynamic(() => import('./automation').then(m => m.Automation), { ssr: false, loading: panelLoading });
@@ -4668,7 +4668,22 @@ export default class App extends React.Component {
       (() => {
         const slip = st.slip || {};
         const contacts = [0, 1, 2].map(i => (Array.isArray(slip.contacts) ? slip.contacts : this._slipShop().contacts)[i] || { role: '', name: '', phone: '' });
-        const setSlip = (patch) => setS('slip', { tagline: slip.tagline || '', address: slip.address || '', contacts, ...patch, updatedAt: new Date().toISOString() });
+        const setSlip = (patch) => setS('slip', { ...slip, tagline: slip.tagline || '', address: slip.address || '', contacts, ...patch, updatedAt: new Date().toISOString() });
+        const stampLines = [0, 1, 2, 3].map(i => (Array.isArray(slip.stamp) ? slip.stamp[i] : '') || '');
+        const autoStamp = this._stampLines();
+        const pickPhoto = (e) => {
+          const f = e.target.files && e.target.files[0]; e.target.value = '';
+          if (!f) return;
+          const img = new Image();
+          img.onload = () => {
+            const side = 200, k = Math.min(img.width, img.height), cv = document.createElement('canvas');
+            cv.width = cv.height = side;
+            cv.getContext('2d').drawImage(img, (img.width - k) / 2, (img.height - k) / 2, k, k, 0, 0, side, side);
+            URL.revokeObjectURL(img.src);
+            setSlip({ photo: cv.toDataURL('image/jpeg', 0.85) });
+          };
+          img.src = URL.createObjectURL(f);
+        };
         const setContact = (i, k, v) => setSlip({ contacts: contacts.map((c, j) => (j === i ? { ...c, [k]: v } : c)) });
         const cell = { ...inpText, width: '100%', minWidth: 0 };
         const sample = this.activePlans()[0];
@@ -4683,6 +4698,15 @@ export default class App extends React.Component {
             h('input', { value: c.role || '', onChange: e => setContact(i, 'role', e.target.value), placeholder: ['Proprietor', 'General Manager', 'Manager'][i], 'aria-label': 'Role ' + (i + 1), style: cell }),
             h('input', { value: c.name || '', onChange: e => setContact(i, 'name', e.target.value), placeholder: 'Name', 'aria-label': 'Name ' + (i + 1), style: cell }),
             h('input', { value: c.phone || '', onChange: e => setContact(i, 'phone', e.target.value.replace(/[^0-9+ -]/g, '')), placeholder: '03XX-XXXXXXX', inputMode: 'tel', 'aria-label': 'Phone ' + (i + 1), style: cell }))),
+          h('div', { key: 'ph', style: { display: 'flex', alignItems: 'center', gap: 10, padding: '10px 0', borderTop: '1px solid #f2eee2' } },
+            slip.photo ? h('img', { src: slip.photo, alt: '', style: { width: 48, height: 48, borderRadius: 10, objectFit: 'cover', border: '2px solid #0f6b4b' } }) : h('div', { style: { width: 48, height: 48, borderRadius: 10, background: '#f4f1e6', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20 } }, '👤'),
+            h('div', { style: { flex: 1, fontSize: 13, fontWeight: 600 } }, 'Photo on slips', h('div', { style: { fontSize: 11.5, color: '#7a7663', fontWeight: 400 } }, 'Shown at the top left instead of the logo')),
+            h('label', { style: { padding: '7px 12px', borderRadius: 8, background: '#eaf5ee', color: '#0f6b4b', fontSize: 12, fontWeight: 700, cursor: 'pointer' } }, slip.photo ? 'Change' : 'Upload', h('input', { type: 'file', accept: 'image/*', onChange: pickPhoto, style: { display: 'none' } })),
+            slip.photo ? h('button', { type: 'button', onClick: () => setSlip({ photo: '' }), style: { padding: '7px 10px', borderRadius: 8, background: '#fdecea', color: '#a4362b', fontSize: 12, fontWeight: 700 } }, '✕') : null),
+          h('div', { key: 'stp', style: { padding: '10px 0 0', borderTop: '1px solid #f2eee2' } },
+            h('div', { style: { fontSize: 13, fontWeight: 600, marginBottom: 2 } }, '🔵 Stamp ', h('span', { className: 'ur', style: { fontSize: 12, fontWeight: 400, color: '#7a7663' } }, 'مہر')),
+            h('div', { style: { fontSize: 11.5, color: '#7a7663', marginBottom: 6 } }, 'Put on a slip with the Stamp button. Leave empty to use the header details.'),
+            ...stampLines.map((l, i) => h('input', { key: i, value: l, onChange: e => setSlip({ stamp: stampLines.map((x, j) => (j === i ? e.target.value : x)) }), placeholder: autoStamp[i] || ['Shop name', 'Address', 'Proprietor: name phone', 'General Manager: name phone'][i], style: { ...cell, marginBottom: 6, fontWeight: i === 0 ? 800 : 500, color: '#2b45b8' } }))),
         ]);
       })(),
       h('div', { style: { height: 16 } }),
@@ -8207,7 +8231,17 @@ export default class App extends React.Component {
       address: slip.address || st.city || '',
       contacts: Array.isArray(slip.contacts) ? slip.contacts : fallback,
       logoUrl: window.location.origin + '/logo-mark-white.png',
+      photo: slip.photo || '',
+      stamp: this._stampLines(),
     };
+  };
+  // Stamp text: what the owner typed in Settings, else built from the slip header.
+  _stampLines = () => {
+    const st = this.state.settings || {};
+    const slip = st.slip || {};
+    if (Array.isArray(slip.stamp) && slip.stamp.some(l => String(l || '').trim())) return slip.stamp;
+    const contacts = (Array.isArray(slip.contacts) ? slip.contacts : [{ role: 'Proprietor', name: st.ownerName || '', phone: st.shopPhone || '' }]).filter(c => c && c.name);
+    return [(st.businessName || '').trim() || st.shopName || '', slip.address || st.city || '', ...contacts.slice(0, 2).map(c => (c.role ? c.role + ': ' : '') + c.name + (c.phone ? ' ' + fmtPhone(c.phone) : ''))];
   };
   _slipStamp = () => new Date().toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
@@ -8230,7 +8264,7 @@ export default class App extends React.Component {
       itemType: cat === 'Mobile' ? 'mobile' : cat === 'Car' ? 'car' : (cat === 'Motorcycle' || cat === 'Bike') ? 'bike' : 'other',
       otherLabel: cat,
       kind: cat === 'Mobile' || cat === 'Tablet' ? 'phone' : this.isVehicleCat(cat) ? 'vehicle' : 'other',
-      desc: brand + (p.name || ''), qty: 1, rate: pl.total,
+      desc: brand + (p.name || ''), qty: 1, rate: st.total,
       ids: { imei1: pl.imei || unit.imei || '', imei2: unit.imei2 || '', serial: pl.serialNo || unit.serial || '', chassis: pl.chassisNo || '', engine: pl.engineNo || '' },
       plan: {
         totalBill: st.total, advance: pl.down || 0, balance: st.total - (pl.down || 0),
@@ -8243,7 +8277,7 @@ export default class App extends React.Component {
       guarantor: { name: g.name, phone: g.phone, cnic: g.cnic },
       soldBy: pl.soldBy, agreementAt: pl.agreement && pl.agreement.signedAt, generatedAt: this._slipStamp(),
     });
-    this.openPdfSheet(html, { phone: c.phone, title: 'Slip ' + no + ' — ' + c.name, text: this._slipShop().name + ' — Installment slip ' + no + '\n' + c.name + ' · ' + (p.name || '') });
+    this.openPdfSheet(html, { phone: c.phone, title: 'Bill ' + no + ' — ' + c.name, text: this._slipShop().name + ' — Installment bill ' + no + '\n' + c.name + ' · ' + (p.name || '') });
   };
 
   openUdharSlip = (entryId) => {
@@ -8295,13 +8329,15 @@ export default class App extends React.Component {
     e.source.postMessage({ type: 'aqsat-pdf', dataUrl }, window.location.origin);
   };
 
-  openPdfSheet = async (baseHtml, { title, text, sigs, phone } = {}) => {
+  openPdfSheet = async (baseHtml, { title, text, sigs, phone, stamp, copy } = {}) => {
     if (!this._viewPdfListening) { window.addEventListener('message', this._onViewPdfRequest); this._viewPdfListening = true; }
     const name = safeFileName(title);
-    const html = applySignatures(baseHtml, sigs);
+    let html = applySignatures(baseHtml, sigs);
+    if (stamp) html = setStamp(html, true);
+    if (copy) html = setCopyLabel(html, copy);
     if (this.state.pdfSheet && this.state.pdfSheet.viewUrl) URL.revokeObjectURL(this.state.pdfSheet.viewUrl);
     const viewUrl = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
-    this.setState({ pdfSheet: { busy: true, title: title || 'Document', viewUrl, text: text || '', phone: phone || '', baseHtml, sigs: sigs || {}, places: signPlaces(baseHtml) } });
+    this.setState({ pdfSheet: { busy: true, title: title || 'Document', viewUrl, text: text || '', phone: phone || '', baseHtml, sigs: sigs || {}, places: signPlaces(baseHtml), stamp: !!stamp, canStamp: hasStamp(baseHtml), copy: copy || copyLabelOf(baseHtml) } });
     try {
       const file = await htmlToPdfFile(html, name);
       if (!this.state.pdfSheet) return;
@@ -8480,7 +8516,7 @@ export default class App extends React.Component {
       const v = this._signPad.current && this._signPad.current.value();
       if (!v) { alert('Sign in the box first. / پہلے دستخط کریں'); return; }
       this.setState({ slipSign: null });
-      this.openPdfSheet(ps.baseHtml, { title: ps.title, text: ps.text, phone: ps.phone, sigs: { ...ps.sigs, [place.i]: v } });
+      this.openPdfSheet(ps.baseHtml, { title: ps.title, text: ps.text, phone: ps.phone, stamp: ps.stamp, copy: ps.copy, sigs: { ...ps.sigs, [place.i]: v } });
     };
     const b = (label, onClick, primary) => h('button', { type: 'button', onClick, style: { flex: 1, height: 48, borderRadius: 12, border: primary ? 0 : '1px solid #e3dfd0', background: primary ? '#0f6b4b' : '#ffffff', color: primary ? '#ffffff' : '#1a2b1f', fontWeight: 800, fontSize: 15 } }, label);
     return h('div', { role: 'dialog', 'aria-modal': true, 'aria-label': 'Sign', style: { position: 'fixed', inset: 0, background: 'rgba(26,43,31,0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 70, padding: 12 } },
@@ -8517,6 +8553,11 @@ export default class App extends React.Component {
           h('div', { style: { flex: 1, minWidth: 0 } },
             h('div', { style: { fontWeight: 800, fontSize: 15, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, ps.title),
             h('div', { style: { fontSize: 12, color: '#5f6b5a' } }, ps.busy ? 'Making PDF… / پی ڈی ایف بن رہی ہے' : ps.error ? 'Could not make the PDF. Use View / Print instead.' : 'PDF ready / پی ڈی ایف تیار ہے'))),
+        ps.canStamp || ps.copy ? h('div', { style: { display: 'flex', gap: 6 } },
+          ps.canStamp ? h('button', { type: 'button', disabled: ps.busy, onClick: () => this.openPdfSheet(ps.baseHtml, { title: ps.title, text: ps.text, phone: ps.phone, sigs: ps.sigs, copy: ps.copy, stamp: !ps.stamp }),
+            style: { flex: 1, minHeight: 40, borderRadius: 10, fontWeight: 800, fontSize: 13, border: '1.5px ' + (ps.stamp ? 'solid' : 'dashed') + ' #2b45b8', background: ps.stamp ? '#e9edfb' : '#ffffff', color: '#2b45b8' } }, ps.stamp ? '✓ Stamped' : '🔵 Stamp') : null,
+          ps.copy ? h('button', { type: 'button', disabled: ps.busy, onClick: () => this.openPdfSheet(ps.baseHtml, { title: ps.title, text: ps.text, phone: ps.phone, sigs: ps.sigs, stamp: ps.stamp, copy: ps.copy === 'Shop copy' ? (copyLabelOf(ps.baseHtml) === 'Shop copy' ? COPY_LABELS[0] : copyLabelOf(ps.baseHtml)) : 'Shop copy' }),
+            style: { flex: 1, minHeight: 40, borderRadius: 10, fontWeight: 700, fontSize: 12.5, border: '1px solid #e3dfd0', background: '#ffffff', color: '#1a2b1f' } }, '📄 ' + ps.copy + ' ⇄') : null) : null,
         ps.places && ps.places.length ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6 } },
           ps.places.map(pl => h('button', { key: pl.i, type: 'button', disabled: ps.busy, onClick: () => this.setState({ slipSign: pl }),
             style: { flex: '1 1 30%', minHeight: 40, padding: '6px 8px', borderRadius: 10, fontWeight: 700, fontSize: 12.5, border: ps.sigs[pl.i] ? '1px solid #bfe0cc' : '1.5px dashed #0f6b4b', background: ps.sigs[pl.i] ? '#eaf5ee' : '#ffffff', color: '#0f6b4b' } },
