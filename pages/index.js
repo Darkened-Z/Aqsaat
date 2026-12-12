@@ -11,7 +11,7 @@ import { LoginCard, NewLoginFields, EditLoginFields, newLogin, ROLE_LABEL } from
 import { Icon, icon } from '../lib/ui/icons';
 import SignPad from '../lib/ui/SignPad';
 import { htmlToPdfFile, canShareFile, downloadFile, safeFileName } from '../lib/htmlPdf';
-import { planSlipHtml, udharSlipHtml, receiptSlipHtml, dailyReportHtml, dailyReportText, REPORT_GROUPS, reportLineColor, DEFAULT_TAGLINE, SHARE_SLOT, withShareButton, signPlaces, applySignatures, hasStamp, setStamp, copyLabelOf, setCopyLabel, COPY_LABELS, fmtPhone } from '../lib/slip';
+import { planSlipHtml, udharSlipHtml, receiptSlipHtml, dailyReportHtml, dailyReportText, REPORT_GROUPS, reportLineColor, DEFAULT_TAGLINE, SHARE_SLOT, withShareButton, signPlaces, applySignatures, stampLabels, setStamp, copyLabelOf, setCopyLabel, COPY_LABELS, fmtPhone } from '../lib/slip';
 const AuditPanel = dynamic(() => import('./audit').then(m => m.Audit), { ssr: false, loading: panelLoading });
 const RecoveryPanel = dynamic(() => import('./recovery').then(m => m.Recovery), { ssr: false, loading: panelLoading });
 const AutomationPanel = dynamic(() => import('./automation').then(m => m.Automation), { ssr: false, loading: panelLoading });
@@ -4669,8 +4669,9 @@ export default class App extends React.Component {
         const slip = st.slip || {};
         const contacts = [0, 1, 2].map(i => (Array.isArray(slip.contacts) ? slip.contacts : this._slipShop().contacts)[i] || { role: '', name: '', phone: '' });
         const setSlip = (patch) => setS('slip', { ...slip, tagline: slip.tagline || '', address: slip.address || '', contacts, ...patch, updatedAt: new Date().toISOString() });
-        const stampLines = [0, 1, 2, 3].map(i => (Array.isArray(slip.stamp) ? slip.stamp[i] : '') || '');
-        const autoStamp = this._stampLines();
+        const autoStamps = this._autoStamps();
+        const typed = autoStamps.map((a, k) => [0, 1, 2, 3].map(i => ((Array.isArray(slip.stamps) && slip.stamps[k]) || [])[i] || ''));
+        const setStampLine = (k, i, v) => setSlip({ stamps: typed.map((ls, kk) => (kk === k ? ls.map((x, ii) => (ii === i ? v : x)) : ls)) });
         const pickPhoto = (e) => {
           const f = e.target.files && e.target.files[0]; e.target.value = '';
           if (!f) return;
@@ -4704,9 +4705,11 @@ export default class App extends React.Component {
             h('label', { style: { padding: '7px 12px', borderRadius: 8, background: '#eaf5ee', color: '#0f6b4b', fontSize: 12, fontWeight: 700, cursor: 'pointer' } }, slip.photo ? 'Change' : 'Upload', h('input', { type: 'file', accept: 'image/*', onChange: pickPhoto, style: { display: 'none' } })),
             slip.photo ? h('button', { type: 'button', onClick: () => setSlip({ photo: '' }), style: { padding: '7px 10px', borderRadius: 8, background: '#fdecea', color: '#a4362b', fontSize: 12, fontWeight: 700 } }, '✕') : null),
           h('div', { key: 'stp', style: { padding: '10px 0 0', borderTop: '1px solid #f2eee2' } },
-            h('div', { style: { fontSize: 13, fontWeight: 600, marginBottom: 2 } }, '🔵 Stamp ', h('span', { className: 'ur', style: { fontSize: 12, fontWeight: 400, color: '#7a7663' } }, 'مہر')),
-            h('div', { style: { fontSize: 11.5, color: '#7a7663', marginBottom: 6 } }, 'Put on a slip with the Stamp button. Leave empty to use the header details.'),
-            ...stampLines.map((l, i) => h('input', { key: i, value: l, onChange: e => setSlip({ stamp: stampLines.map((x, j) => (j === i ? e.target.value : x)) }), placeholder: autoStamp[i] || ['Shop name', 'Address', 'Proprietor: name phone', 'General Manager: name phone'][i], style: { ...cell, marginBottom: 6, fontWeight: i === 0 ? 800 : 500, color: '#2b45b8' } }))),
+            h('div', { style: { fontSize: 13, fontWeight: 600, marginBottom: 2 } }, '🔵 Stamps ', h('span', { className: 'ur', style: { fontSize: 12, fontWeight: 400, color: '#7a7663' } }, 'مہر')),
+            h('div', { style: { fontSize: 11.5, color: '#7a7663', marginBottom: 6 } }, 'One stamp per manager in the header above. Grey text is used unless you type over it.'),
+            ...autoStamps.map((a, k) => h('div', { key: 'sk' + k, style: { border: '1.5px dashed #2b45b8', borderRadius: 10, padding: '8px 10px 2px', marginBottom: 8 } },
+              h('div', { style: { fontSize: 12, fontWeight: 800, color: '#2b45b8', marginBottom: 6 } }, 'Stamp · ' + a.label),
+              ...[0, 1, 2, 3].map(i => h('input', { key: i, value: typed[k][i], onChange: e => setStampLine(k, i, e.target.value), placeholder: a.lines[i] || '', style: { ...cell, marginBottom: 6, fontWeight: i === 0 ? 800 : 500, color: '#2b45b8' } }))))),
         ]);
       })(),
       h('div', { style: { height: 16 } }),
@@ -8232,16 +8235,27 @@ export default class App extends React.Component {
       contacts: Array.isArray(slip.contacts) ? slip.contacts : fallback,
       logoUrl: window.location.origin + '/logo-mark-white.png',
       photo: slip.photo || '',
-      stamp: this._stampLines(),
+      stamps: this._stampSets(),
     };
   };
-  // Stamp text: what the owner typed in Settings, else built from the slip header.
-  _stampLines = () => {
+  // One stamp per manager in the slip header (shop, address, proprietor, that
+  // manager); lines the owner typed in Settings win, line by line.
+  _autoStamps = () => {
     const st = this.state.settings || {};
     const slip = st.slip || {};
-    if (Array.isArray(slip.stamp) && slip.stamp.some(l => String(l || '').trim())) return slip.stamp;
     const contacts = (Array.isArray(slip.contacts) ? slip.contacts : [{ role: 'Proprietor', name: st.ownerName || '', phone: st.shopPhone || '' }]).filter(c => c && c.name);
-    return [(st.businessName || '').trim() || st.shopName || '', slip.address || st.city || '', ...contacts.slice(0, 2).map(c => (c.role ? c.role + ': ' : '') + c.name + (c.phone ? ' ' + fmtPhone(c.phone) : ''))];
+    const line = (c) => (c.role ? c.role + ': ' : '') + c.name + (c.phone ? ' ' + fmtPhone(c.phone) : '');
+    const top = [(st.businessName || '').trim() || st.shopName || '', slip.address || st.city || ''];
+    const [prop, ...rest] = contacts;
+    if (!rest.length) return [{ label: 'Stamp', lines: [...top, ...(prop ? [line(prop)] : [])] }];
+    return rest.map(c => ({ label: String(c.name).trim().split(/\s+/)[0], lines: [...top, line(prop), line(c)] }));
+  };
+  _stampSets = () => {
+    const custom = ((this.state.settings || {}).slip || {}).stamps;
+    return this._autoStamps().map((a, k) => {
+      const c = Array.isArray(custom) && custom[k] ? custom[k] : [];
+      return { label: a.label, lines: a.lines.map((l, i) => (String(c[i] || '').trim() ? c[i] : l)).concat(c.slice(a.lines.length).filter(x => String(x || '').trim())) };
+    });
   };
   _slipStamp = () => new Date().toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
@@ -8333,11 +8347,11 @@ export default class App extends React.Component {
     if (!this._viewPdfListening) { window.addEventListener('message', this._onViewPdfRequest); this._viewPdfListening = true; }
     const name = safeFileName(title);
     let html = applySignatures(baseHtml, sigs);
-    if (stamp) html = setStamp(html, true);
+    if (stamp != null) html = setStamp(html, stamp);
     if (copy) html = setCopyLabel(html, copy);
     if (this.state.pdfSheet && this.state.pdfSheet.viewUrl) URL.revokeObjectURL(this.state.pdfSheet.viewUrl);
     const viewUrl = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
-    this.setState({ pdfSheet: { busy: true, title: title || 'Document', viewUrl, text: text || '', phone: phone || '', baseHtml, sigs: sigs || {}, places: signPlaces(baseHtml), stamp: !!stamp, canStamp: hasStamp(baseHtml), copy: copy || copyLabelOf(baseHtml) } });
+    this.setState({ pdfSheet: { busy: true, title: title || 'Document', viewUrl, text: text || '', phone: phone || '', baseHtml, sigs: sigs || {}, places: signPlaces(baseHtml), stamp: stamp == null ? null : stamp, stampList: stampLabels(baseHtml), copy: copy || copyLabelOf(baseHtml) } });
     try {
       const file = await htmlToPdfFile(html, name);
       if (!this.state.pdfSheet) return;
@@ -8553,9 +8567,9 @@ export default class App extends React.Component {
           h('div', { style: { flex: 1, minWidth: 0 } },
             h('div', { style: { fontWeight: 800, fontSize: 15, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, ps.title),
             h('div', { style: { fontSize: 12, color: '#5f6b5a' } }, ps.busy ? 'Making PDF… / پی ڈی ایف بن رہی ہے' : ps.error ? 'Could not make the PDF. Use View / Print instead.' : 'PDF ready / پی ڈی ایف تیار ہے'))),
-        ps.canStamp || ps.copy ? h('div', { style: { display: 'flex', gap: 6 } },
-          ps.canStamp ? h('button', { type: 'button', disabled: ps.busy, onClick: () => this.openPdfSheet(ps.baseHtml, { title: ps.title, text: ps.text, phone: ps.phone, sigs: ps.sigs, copy: ps.copy, stamp: !ps.stamp }),
-            style: { flex: 1, minHeight: 40, borderRadius: 10, fontWeight: 800, fontSize: 13, border: '1.5px ' + (ps.stamp ? 'solid' : 'dashed') + ' #2b45b8', background: ps.stamp ? '#e9edfb' : '#ffffff', color: '#2b45b8' } }, ps.stamp ? '✓ Stamped' : '🔵 Stamp') : null,
+        (ps.stampList && ps.stampList.length) || ps.copy ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6 } },
+          ...(ps.stampList || []).map(sp => { const on = ps.stamp === sp.k; return h('button', { key: 'st' + sp.k, type: 'button', disabled: ps.busy, onClick: () => this.openPdfSheet(ps.baseHtml, { title: ps.title, text: ps.text, phone: ps.phone, sigs: ps.sigs, copy: ps.copy, stamp: on ? null : sp.k }),
+            style: { flex: 1, minHeight: 40, borderRadius: 10, fontWeight: 800, fontSize: 13, border: '1.5px ' + (on ? 'solid' : 'dashed') + ' #2b45b8', background: on ? '#e9edfb' : '#ffffff', color: '#2b45b8' } }, (on ? '✓ ' : '🔵 ') + 'Stamp · ' + sp.label); }),
           ps.copy ? h('button', { type: 'button', disabled: ps.busy, onClick: () => this.openPdfSheet(ps.baseHtml, { title: ps.title, text: ps.text, phone: ps.phone, sigs: ps.sigs, stamp: ps.stamp, copy: ps.copy === 'Shop copy' ? (copyLabelOf(ps.baseHtml) === 'Shop copy' ? COPY_LABELS[0] : copyLabelOf(ps.baseHtml)) : 'Shop copy' }),
             style: { flex: 1, minHeight: 40, borderRadius: 10, fontWeight: 700, fontSize: 12.5, border: '1px solid #e3dfd0', background: '#ffffff', color: '#1a2b1f' } }, '📄 ' + ps.copy + ' ⇄') : null) : null,
         ps.places && ps.places.length ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6 } },
