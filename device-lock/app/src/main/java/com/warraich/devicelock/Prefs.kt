@@ -49,6 +49,8 @@ class Prefs(ctx: Context) {
     var cmdLog: String      get() = sp.getString("cmdLog", "") ?: "";           set(v) = sp.edit().putString("cmdLog", v).apply()
     var appsFix: String     get() = sp.getString("appsFix", "") ?: "";          set(v) = sp.edit().putString("appsFix", v).apply()
     var pinFix: String      get() = sp.getString("pinFix", "") ?: "";           set(v) = sp.edit().putString("pinFix", v).apply()
+    /** Last failed check-in: time + reason (e.g. a TLS error when the phone's date is wrong). */
+    var netErr: String      get() = sp.getString("netErr", "") ?: "";           set(v) = sp.edit().putString("netErr", v).apply()
     var updStatus: String   get() = sp.getString("updStatus", "") ?: "";        set(v) = sp.edit().putString("updStatus", v).apply()
     var updTryMs: Long      get() = sp.getLong("updTryMs", 0L);                 set(v) = sp.edit().putLong("updTryMs", v).apply()
     fun simNumber(iccid: String): String = sp.getString("simNum_$iccid", "") ?: ""

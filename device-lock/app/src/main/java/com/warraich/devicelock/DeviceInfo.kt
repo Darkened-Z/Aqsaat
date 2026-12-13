@@ -42,6 +42,9 @@ object DeviceInfo {
             .put("pinFix", Prefs(ctx).pinFix)
             .put("appsFix", Prefs(ctx).appsFix)
             .put("cmdLog", Prefs(ctx).cmdLog)
+            .put("netErr", Prefs(ctx).netErr)
+            .put("clkBehind", Clock.behindMin(ctx))
+            .put("autoTime", runCatching { android.provider.Settings.Global.getInt(ctx.contentResolver, android.provider.Settings.Global.AUTO_TIME) == 1 }.getOrDefault(false))
             .put("diag", runCatching { LockManager(ctx).diag() }.getOrDefault("err"))
     }
 }

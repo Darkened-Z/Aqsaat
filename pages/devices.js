@@ -579,6 +579,8 @@ export default class Devices extends React.Component {
         : <span style={{ color: C.green }}>Off · stuck pin {info.pinFix}</span>) : null,
       info && info.diag ? field('Phone blocks', <span style={{ fontFamily: 'monospace', fontSize: 11, wordBreak: 'break-word' }}>{info.diag}</span>) : null,
       info && info.appsFix ? field('Preloaded apps', <span style={{ color: C.green }}>{info.appsFix}</span>) : null,
+      info && (info.clkBehind > 10 || info.autoTime === false) ? field('Phone clock', <b style={{ color: C.red }}>{info.clkBehind > 10 ? '⚠ set back ' + (info.clkBehind >= 120 ? Math.round(info.clkBehind / 60) + ' h' : info.clkBehind + ' min') : ''}{info.clkBehind > 10 && info.autoTime === false ? ' · ' : ''}{info.autoTime === false ? 'automatic time off' : ''}</b>) : null,
+      info && info.netErr ? field('Last failed check-in', <span style={{ fontFamily: 'monospace', fontSize: 11, wordBreak: 'break-word' }}>{info.netErr}</span>) : null,
     ];
   };
 

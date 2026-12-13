@@ -26,8 +26,16 @@ class LockManager(private val ctx: Context) {
             UserManager.DISALLOW_FACTORY_RESET,
             UserManager.DISALLOW_SAFE_BOOT,
             UserManager.DISALLOW_ADD_USER,
-            UserManager.DISALLOW_DEBUGGING_FEATURES
+            UserManager.DISALLOW_DEBUGGING_FEATURES,
+            UserManager.DISALLOW_CONFIG_DATE_TIME
         )) runCatching { dpm.addUserRestriction(admin, r) }
+        // Network time only: a phone dated back can't reach the server (TLS) and used to dodge the offline lock.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { dpm.setAutoTimeEnabled(admin, true) }
+            runCatching { dpm.setAutoTimeZoneEnabled(admin, true) }
+        } else {
+            @Suppress("DEPRECATION") runCatching { dpm.setAutoTimeRequired(admin, true) }
+        }
         // Customers must be able to add their own Google account; lift it on phones set up by v1.2 or older.
         runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_MODIFY_ACCOUNTS) }
         // Blocked the mobile-data switch (see SimGuard.applyPolicy); set by v1.21 and older.
