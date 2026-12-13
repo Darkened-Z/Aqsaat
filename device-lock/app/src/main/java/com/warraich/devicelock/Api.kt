@@ -21,7 +21,9 @@ data class CheckinResult(
     val simIccids: String = "",     // registered SIM serials, comma-separated
     val override: Boolean = false,  // manual lock from the shop: ends any offline-code unlock
     val graceUntil: Long = 0L,      // timed unlock from the shop: hold the lock until this time
-    val commands: org.json.JSONArray? = null  // remote fixes from /devices (Commands)
+    val commands: org.json.JSONArray? = null, // remote fixes from /devices (Commands)
+    val serverTime: Long = 0L,      // server clock, for Clock.sync
+    val error: String = ""          // why the server wasn't reached
 )
 
 /** httpStatus 0 = the server was not reached. */
@@ -87,7 +89,7 @@ object Api {
             }
             conn.outputStream.use { it.write(body.toString().toByteArray()) }
             val ok = conn.responseCode in 200..299
-            if (!ok) { conn.disconnect(); return CheckinResult(false) }
+            if (!ok) { val code = conn.responseCode; conn.disconnect(); return CheckinResult(false, error = "HTTP $code") }
             val text = conn.inputStream.bufferedReader().use { it.readText() }
             conn.disconnect()
             val j = JSONObject(text)
@@ -108,10 +110,11 @@ object Api {
                 simIccids = j.optString("simIccids", ""),
                 override = j.optBoolean("override", false),
                 graceUntil = j.optLong("graceUntil", 0L),
-                commands = j.optJSONArray("commands")
+                commands = j.optJSONArray("commands"),
+                serverTime = j.optLong("serverTime", 0L)
             )
         } catch (e: Exception) {
-            CheckinResult(false)
+            CheckinResult(false, error = (e.javaClass.simpleName + ": " + (e.message ?: "")).take(120))
         }
     }
 }

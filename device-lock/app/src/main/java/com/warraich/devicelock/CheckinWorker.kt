@@ -65,7 +65,8 @@ object Checkin {
                     SimGuard.snapshot(ctx).toJson(), runCatching { DeviceInfo.collect(ctx) }.getOrNull(), done)
                 if (again.reachable) p.cmdAcks = p.cmdAcks.split(",").filter { it.isNotBlank() && it !in done }.joinToString(",")
             }
-            p.lastOkMs = now
+            Clock.sync(ctx, r.serverTime)
+            p.lastOkMs = Clock.now(ctx)
             p.offlineLockDays = r.offlineLockDays
             p.callMode = r.callMode
             p.allowNumber = r.allowNumber
@@ -104,8 +105,10 @@ object Checkin {
             Updater.installIfNewer(ctx, r.latestVersion, r.apkUrl)
         } else {
             SimGuard.enforce(ctx, sim)
+            p.netErr = java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.US).format(java.util.Date(now)) + " " + r.error
+            // Trusted time: winding the phone's date back doesn't hold off the offline lock.
             val deadline = p.lastOkMs + p.offlineLockDays.toLong() * 86_400_000L
-            if (now > deadline && now >= p.unlockUntilMs) {
+            if (Clock.now(ctx) > deadline && now >= p.unlockUntilMs) {
                 setState(ctx, p, "hard", "Phone could not reach the shop server. Please contact the shop.")
             } else if (p.lockState == "hard" && now >= p.unlockUntilMs) {
                 // A timed / code unlock ran out with no network: the held lock comes back.
