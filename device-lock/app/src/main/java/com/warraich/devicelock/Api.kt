@@ -30,6 +30,8 @@ data class CheckinResult(
 data class ClaimResult(val ok: Boolean, val deviceId: String = "", val secret: String = "", val baseUrl: String = "", val error: String = "", val httpStatus: Int = 0)
 
 object Api {
+    const val NO_INTERNET = "No internet on this phone. Turn on Wi-Fi or mobile data and open any website in Chrome to check."
+
     /** Exchange a short claim code for this device's id + secret. */
     fun claim(baseUrl: String, claimCode: String): ClaimResult {
         return try {
@@ -45,6 +47,9 @@ object Api {
             val j = runCatching { JSONObject(text) }.getOrElse { JSONObject() }
             if (ok) ClaimResult(true, j.getString("deviceId"), j.getString("secret"), j.optString("baseUrl", baseUrl), httpStatus = status)
             else ClaimResult(false, error = j.optString("error", "failed ($status)"), httpStatus = status)
+        } catch (e: java.io.IOException) {
+            // UnknownHost / timeout / refused: the phone itself has no working internet.
+            ClaimResult(false, error = NO_INTERNET)
         } catch (e: Exception) {
             ClaimResult(false, error = e.message ?: "network error")
         }

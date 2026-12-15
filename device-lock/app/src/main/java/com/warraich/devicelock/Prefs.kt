@@ -74,8 +74,12 @@ class Prefs(ctx: Context) {
     var pendingClaim: String get() = sp.getString("pendingClaim", "") ?: "";     set(v) = sp.edit().putString("pendingClaim", v).apply()
     var claimError: String   get() = sp.getString("claimError", "") ?: "";       set(v) = sp.edit().putString("claimError", v).apply()
 
+    // Server said release, but Device Owner couldn't be dropped yet: restrictions stay off
+    // and the enrollment is kept so the next check-in can try again (never orphan the phone).
+    var releasing: Boolean   get() = sp.getBoolean("releasing", false);          set(v) = sp.edit().putBoolean("releasing", v).apply()
+
     fun saveEnrollment(id: String, sec: String, url: String) {
-        deviceId = id; secret = sec; baseUrl = url.trimEnd('/')
+        deviceId = id; secret = sec; baseUrl = url.trimEnd('/'); releasing = false
         lastOkMs = System.currentTimeMillis()
     }
 

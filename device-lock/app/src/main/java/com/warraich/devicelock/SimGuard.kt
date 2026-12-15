@@ -76,7 +76,7 @@ object SimGuard {
      */
     fun enforce(ctx: Context, snap: SimSnapshot = snapshot(ctx)) {
         val p = Prefs(ctx)
-        if (!p.enrolled) return
+        if (!p.enrolled || p.releasing) return
         val ch = changed(snap, baseline(p))
         if (ch == true && p.simMode == "lock" && System.currentTimeMillis() >= p.unlockUntilMs) {
             p.simLocked = true

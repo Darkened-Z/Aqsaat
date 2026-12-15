@@ -17,24 +17,28 @@ class LockManager(private val ctx: Context) {
 
     fun isDeviceOwner(): Boolean = dpm.isDeviceOwnerApp(ctx.packageName)
 
-    /** Lock down the obvious escape routes. No-op unless we are Device Owner. */
+    /**
+     * Lock down the obvious escape routes, once the phone is enrolled. Before enrollment
+     * (or while a release is pending) nothing is blocked: a phone that never got its
+     * code through can still be factory-reset from Settings instead of being stuck
+     * managed with no record the shop can release. No-op unless we are Device Owner.
+     */
     fun applyOwnerPolicies() {
         if (!isDeviceOwner()) return
-        runCatching { dpm.setUninstallBlocked(admin, ctx.packageName, true) }
-        runCatching { dpm.setLockTaskPackages(admin, arrayOf(ctx.packageName)) }
-        for (r in listOf(
-            UserManager.DISALLOW_FACTORY_RESET,
-            UserManager.DISALLOW_SAFE_BOOT,
-            UserManager.DISALLOW_ADD_USER,
-            UserManager.DISALLOW_DEBUGGING_FEATURES,
-            UserManager.DISALLOW_CONFIG_DATE_TIME
-        )) runCatching { dpm.addUserRestriction(admin, r) }
-        // Network time only: a phone dated back can't reach the server (TLS) and used to dodge the offline lock.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            runCatching { dpm.setAutoTimeEnabled(admin, true) }
-            runCatching { dpm.setAutoTimeZoneEnabled(admin, true) }
+        val p = Prefs(ctx)
+        if (!p.enrolled || p.releasing) {
+            liftRestrictions()
         } else {
-            @Suppress("DEPRECATION") runCatching { dpm.setAutoTimeRequired(admin, true) }
+            runCatching { dpm.setUninstallBlocked(admin, ctx.packageName, true) }
+            runCatching { dpm.setLockTaskPackages(admin, arrayOf(ctx.packageName)) }
+            for (r in GUARDS) runCatching { dpm.addUserRestriction(admin, r) }
+            // Network time only: a phone dated back can't reach the server (TLS) and used to dodge the offline lock.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching { dpm.setAutoTimeEnabled(admin, true) }
+                runCatching { dpm.setAutoTimeZoneEnabled(admin, true) }
+            } else {
+                @Suppress("DEPRECATION") runCatching { dpm.setAutoTimeRequired(admin, true) }
+            }
         }
         // Customers must be able to add their own Google account; lift it on phones set up by v1.2 or older.
         runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_MODIFY_ACCOUNTS) }
@@ -43,8 +47,33 @@ class LockManager(private val ctx: Context) {
         grantRuntimePerms()
         // Force location services on so a fresh fix is available for recovery.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) runCatching { dpm.setLocationEnabled(admin, true) }
-        applyFrpPolicy(Prefs(ctx).frpIds)
+        if (!p.enrolled || p.releasing) clearFrpPolicy() else applyFrpPolicy(p.frpIds)
         restoreSystemApps()
+    }
+
+    /** Clears every restriction this app has ever set and unblocks its uninstall. */
+    fun liftRestrictions() {
+        if (!isDeviceOwner()) return
+        for (r in GUARDS + listOf(
+            UserManager.DISALLOW_MODIFY_ACCOUNTS,
+            UserManager.DISALLOW_AIRPLANE_MODE,
+            UserManager.DISALLOW_CONFIG_MOBILE_NETWORKS
+        )) runCatching { dpm.clearUserRestriction(admin, r) }
+        runCatching { dpm.setUninstallBlocked(admin, ctx.packageName, false) }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            @Suppress("DEPRECATION") runCatching { dpm.setAutoTimeRequired(admin, false) }
+        }
+    }
+
+    companion object {
+        /** Set on every enrolled phone, lifted before enrollment and on release. */
+        val GUARDS = listOf(
+            UserManager.DISALLOW_FACTORY_RESET,
+            UserManager.DISALLOW_SAFE_BOOT,
+            UserManager.DISALLOW_ADD_USER,
+            UserManager.DISALLOW_DEBUGGING_FEATURES,
+            UserManager.DISALLOW_CONFIG_DATE_TIME
+        )
     }
 
     /**
