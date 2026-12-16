@@ -23,6 +23,7 @@ data class CheckinResult(
     val graceUntil: Long = 0L,      // timed unlock from the shop: hold the lock until this time
     val commands: org.json.JSONArray? = null, // remote fixes from /devices (Commands)
     val serverTime: Long = 0L,      // server clock, for Clock.sync
+    val planHidden: Boolean = false, // shop hid the plan on this phone
     val error: String = ""          // why the server wasn't reached
 )
 
@@ -120,7 +121,8 @@ object Api {
                 override = j.optBoolean("override", false),
                 graceUntil = j.optLong("graceUntil", 0L),
                 commands = j.optJSONArray("commands"),
-                serverTime = j.optLong("serverTime", 0L)
+                serverTime = j.optLong("serverTime", 0L),
+                planHidden = j.optBoolean("planHidden", false)
             )
         } catch (e: Exception) {
             CheckinResult(false, error = (e.javaClass.simpleName + ": " + (e.message ?: "")).take(120))
