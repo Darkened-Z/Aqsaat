@@ -55,7 +55,10 @@ object Api {
         }
     }
 
-    /** The customer's plan as JSON text: "" = no plan linked, null = server not reached. */
+    /**
+     * The customer's plan as JSON text: "" = no plan linked, null = server not reached.
+     * A phone whose plan the shop hides gets {"hidden":true,"shop":{…}} instead.
+     */
     fun plan(baseUrl: String, deviceId: String, secret: String): String? {
         return try {
             val conn = (URL("$baseUrl/api/device/plan").openConnection() as HttpURLConnection).apply {
@@ -66,7 +69,8 @@ object Api {
             if (conn.responseCode !in 200..299) { conn.disconnect(); return null }
             val text = conn.inputStream.bufferedReader().use { it.readText() }
             conn.disconnect()
-            JSONObject(text).optJSONObject("plan")?.toString() ?: ""
+            val j = JSONObject(text)
+            j.optJSONObject("plan")?.toString() ?: j.optJSONObject("managed")?.put("hidden", true)?.toString() ?: ""
         } catch (e: Exception) {
             null
         }

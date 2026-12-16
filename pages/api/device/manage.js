@@ -37,7 +37,7 @@ export default async function handler(req, res) {
       lat: dev.last_lat, lng: dev.last_lng, locAcc: dev.last_loc_acc, locAt: dev.last_loc_at,
       callMode: dev.call_mode || 'open', allowNumber: dev.allow_number || '',
       created: dev.created_at, claimed: dev.claimed,
-      planId: dev.plan_id, customerId: dev.customer_id,
+      planId: dev.plan_id, customerId: dev.customer_id, planHidden: !!dev.plan_hidden,
       appVersion: dev.app_version, locPerm: dev.loc_perm, instant: !!dev.push_token,
       simMode: dev.sim_mode || 'lock', simBaseline: dev.sim_baseline || [], simCurrent: dev.sim_current || null,
       simChangedAt: dev.sim_changed_at,
@@ -107,6 +107,11 @@ export default async function handler(req, res) {
       const cur = dev && dev.sim_current;
       if (!cur || !cur.readable || !(cur.iccids || []).length) return res.status(409).json({ error: 'The phone has not reported a readable SIM yet. Wait for it to check in with the new SIM inserted.' });
       const { error } = await supabaseAdmin.from('devices').update({ sim_baseline: cur.iccids, sim_changed_at: null, sim_labels: simLabels(dev.sim_labels, cur) }).eq('id', deviceId).eq('shop_id', SHOP_ID);
+      if (error) return res.status(500).json({ error: error.message });
+      return res.json({ ok: true, push: await pokeDevices({ deviceId }) });
+    }
+    if (action === 'planhidden') {
+      const { error } = await supabaseAdmin.from('devices').update({ plan_hidden: !!value }).eq('id', deviceId).eq('shop_id', SHOP_ID);
       if (error) return res.status(500).json({ error: error.message });
       return res.json({ ok: true, push: await pokeDevices({ deviceId }) });
     }
