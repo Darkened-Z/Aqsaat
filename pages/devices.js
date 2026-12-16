@@ -8,7 +8,9 @@ const C = { green: '#0f6b4b', red: '#b91c1c', amber: '#b45309', ink: '#1a2b1f', 
 
 // Self-hosted APK (direct, no redirect) + its signing-cert checksum. Must stay in
 // sync with the published app-release.apk.
-const APK_URL = 'https://aqsaat.vercel.app/device-lock.apk';
+// Setup QR + download button. Its own file so a new build can go to new phones before
+// public/device-lock.apk (what phones self-update to) moves to it.
+const APK_URL = 'https://aqsaat.vercel.app/device-lock-setup.apk';
 const APK_CHECKSUM = 'rMUF7bdAJ91h_LKXg2yQqLhwJq5mdQlXX-eWPh3qmMk';
 const RATE_PER_DEVICE = 700;
 
