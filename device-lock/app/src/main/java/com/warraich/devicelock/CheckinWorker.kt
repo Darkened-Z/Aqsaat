@@ -66,6 +66,8 @@ object Checkin {
                 if (again.reachable) p.cmdAcks = p.cmdAcks.split(",").filter { it.isNotBlank() && it !in done }.joinToString(",")
             }
             Clock.sync(ctx, r.serverTime)
+            // Hidden by the shop: don't keep showing the plan saved before (My Plan reloads on open).
+            if (r.planHidden && !p.planJson.contains("\"hidden\"")) p.planJson = ""
             p.lastOkMs = Clock.now(ctx)
             p.offlineLockDays = r.offlineLockDays
             p.callMode = r.callMode

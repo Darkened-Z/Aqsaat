@@ -73,6 +73,7 @@ export default async function handler(req, res) {
     simMode: simc.mode,
     simIccids: simc.baseline.join(','),
     commands: commands.map(({ id, op, arg }) => ({ id, op, arg })),
+    planHidden: !!device.plan_hidden,   // v1.28+: drop the saved plan copy
     frpAccountIds: cleanFrpIds(shopData.settings && shopData.settings.frp && shopData.settings.frp.accountIds).join(','),
   });
 }
