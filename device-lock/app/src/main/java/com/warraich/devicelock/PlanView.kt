@@ -57,6 +57,7 @@ class PlanView(private val ctx: Context, private val onRefresh: () -> Unit, priv
     fun build(plan: JSONObject?, failed: Boolean, syncedMs: Long): View {
         val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(ctx).apply { setBackgroundColor(bg); isFillViewport = true; addView(col) }
+        if (plan != null && plan.optBoolean("hidden")) { managed(col, plan.optJSONObject("shop"), syncedMs); return scroll }
 
         val head = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -181,6 +182,26 @@ class PlanView(private val ctx: Context, private val onRefresh: () -> Unit, priv
                 addView(chip.apply { layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(4) } })
             })
         })
+    }
+
+    /** Plan hidden by the shop (phone passed on): who manages the phone, nothing about the plan. */
+    private fun managed(col: LinearLayout, shop: JSONObject?, syncedMs: Long) {
+        val name = shop?.optString("name").orEmpty().ifBlank { "the shop" }
+        col.addView(LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(green)
+            setPadding(dp(20), dp(28), dp(20), dp(22))
+            addView(text(name, 24f, Color.WHITE, true))
+        })
+        val body = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(24)) }
+        col.addView(body)
+        body.addView(card().apply {
+            addView(text("This phone is managed by $name.", 16f, ink, true))
+            addView(text("یہ فون $name کے زیرِ انتظام ہے۔", 15f, ink).apply { setPadding(0, dp(6), 0, 0) })
+            addView(text("For any question, call the shop.  ·  کسی بھی سوال کے لیے دکان پر کال کریں۔", 13f, mut).apply { setPadding(0, dp(10), 0, 0) })
+        })
+        body.addView(actions(shop?.optString("phone").orEmpty()))
+        body.addView(footer(syncedMs))
     }
 
     private fun actions(phone: String) = LinearLayout(ctx).apply {

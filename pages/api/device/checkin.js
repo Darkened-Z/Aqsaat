@@ -30,7 +30,7 @@ export default async function handler(req, res) {
   const timedOld = result.graceUntil && !(version >= 13);
   if (timedOld) result = { action: 'ok' };
   // No pay link on a manual lock: paying wouldn't unlock it.
-  const pay = payConfig() && result.action !== 'release' && result.reason !== 'manual' ? dueNow(planOf(shopData, device.plan_id)) : null;
+  const pay = payConfig() && !device.plan_hidden && result.action !== 'release' && result.reason !== 'manual' ? dueNow(planOf(shopData, device.plan_id)) : null;
 
   const patch = { last_checkin: new Date().toISOString(), last_action: result.action, ...simc.patch };
   const commands = pending(device.commands, cmdDone);

@@ -1055,6 +1055,9 @@ export default class Devices extends React.Component {
                       {d.callMode === 'shop_only'
                         ? btn('📞 Allow all calls', '', () => this.act(d.id, 'callopen', 'Lift the call block — let this phone call any number?'))
                         : btn('📞 Shop-only calls', '', () => this.setCallShop(d))}
+                      {d.planHidden
+                        ? btn('🙈 Plan hidden on phone', 'on', () => this.act(d.id, 'planhidden', 'Show the plan (name, amounts, installments) on this phone again?', false))
+                        : btn('👁 Plan shown on phone', '', () => this.act(d.id, 'planhidden', 'Hide the plan on this phone? It will show only "Managed by the shop" and Call shop, with no name or amounts and no pay button. The lock still follows this plan.' + (d.appVersion && d.appVersion < 29 ? ' (This phone shows "No plan linked yet" until it updates to v1.28.)' : ''), true))}
                       <select value={d.simMode || 'lock'} onChange={e => this.setSimMode(d, e.target.value)} title="SIM lock for this phone" style={btnS}>
                         <option value="lock">📶 SIM: lock phone</option>
                         <option value="alert">📶 SIM: alert only</option>
