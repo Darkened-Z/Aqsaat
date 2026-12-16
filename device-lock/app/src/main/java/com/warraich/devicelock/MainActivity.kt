@@ -76,7 +76,7 @@ class MainActivity : AppCompatActivity() {
                 is SelfClaim.Outcome.Done -> enrolledNow()
                 is SelfClaim.Outcome.Offline -> {
                     SelfClaim.schedule(this@MainActivity)
-                    Toast.makeText(this@MainActivity, "No internet yet — will connect automatically", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@MainActivity, "${r.error}\nWill connect automatically once online.", Toast.LENGTH_LONG).show()
                 }
                 else -> if (!isFinishing) render()
             }
@@ -113,7 +113,11 @@ class MainActivity : AppCompatActivity() {
                     when (r) {
                         is SelfClaim.Outcome.Done -> enrolledNow()
                         is SelfClaim.Outcome.Refused -> { isEnabled = true; Toast.makeText(this@MainActivity, "Enroll failed: ${r.error}", Toast.LENGTH_LONG).show() }
-                        is SelfClaim.Outcome.Offline -> { isEnabled = true; Toast.makeText(this@MainActivity, "Enroll failed: ${r.error}", Toast.LENGTH_LONG).show() }
+                        is SelfClaim.Outcome.Offline -> {
+                            // Keep the typed code and claim it in the background as soon as there's a network.
+                            if (LockManager(this@MainActivity).isDeviceOwner()) { p.pendingClaim = c.uppercase(); SelfClaim.schedule(this@MainActivity); render() }
+                            else { isEnabled = true; Toast.makeText(this@MainActivity, "Enroll failed: ${r.error}", Toast.LENGTH_LONG).show() }
+                        }
                         else -> isEnabled = true
                     }
                 }

@@ -81,6 +81,8 @@ object Checkin {
             if (r.simMode != p.simMode) SimGuard.applyPolicy(ctx, r.simMode)
             p.simMode = r.simMode
             p.simIccids = r.simIccids
+            // Shop undid a release (Activate) before ownership could be dropped: protect the phone again.
+            if (r.action != "release" && p.releasing) { p.releasing = false; LockManager(ctx).applyOwnerPolicies() }
             when (r.action) {
                 "release" -> { releaseSelf(ctx, p); return r }
                 "lock", "warn" -> {
@@ -104,8 +106,9 @@ object Checkin {
             LockManager(ctx).exitStaleLockTask()
             Updater.installIfNewer(ctx, r.latestVersion, r.apkUrl)
         } else {
-            SimGuard.enforce(ctx, sim)
             p.netErr = java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.US).format(java.util.Date(now)) + " " + r.error
+            if (p.releasing) return r // a released phone never locks itself while it retries
+            SimGuard.enforce(ctx, sim)
             // Trusted time: winding the phone's date back doesn't hold off the offline lock.
             val deadline = p.lastOkMs + p.offlineLockDays.toLong() * 86_400_000L
             if (Clock.now(ctx) > deadline && now >= p.unlockUntilMs) {
@@ -136,24 +139,24 @@ object Checkin {
 
     private fun releaseSelf(ctx: Context, p: Prefs) {
         val lm = LockManager(ctx)
-        val dpm = ctx.getSystemService(Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
+        // Lift every lock straight away, whatever happens to ownership below.
+        p.releasing = true
+        p.lockState = "none"; p.message = ""; p.unlockUntilMs = 0L; p.codeUntilMs = 0L
+        p.simLocked = false; p.callMode = "open"; p.payUrl = ""; p.dueAmount = 0
         if (lm.isDeviceOwner()) {
             // Hand the phone fully back to the customer: drop restrictions and ownership.
+            lm.liftRestrictions()
             lm.clearFrpPolicy()
-            runCatching {
-                val admin = AdminReceiver.component(ctx)
-                for (r in listOf(
-                    android.os.UserManager.DISALLOW_FACTORY_RESET,
-                    android.os.UserManager.DISALLOW_SAFE_BOOT,
-                    android.os.UserManager.DISALLOW_ADD_USER,
-                    android.os.UserManager.DISALLOW_DEBUGGING_FEATURES,
-                    android.os.UserManager.DISALLOW_MODIFY_ACCOUNTS,
-                    android.os.UserManager.DISALLOW_AIRPLANE_MODE,
-                    android.os.UserManager.DISALLOW_CONFIG_MOBILE_NETWORKS
-                )) runCatching { dpm.clearUserRestriction(admin, r) }
-                dpm.setUninstallBlocked(admin, ctx.packageName, false)
-            }
+            val dpm = ctx.getSystemService(Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
+            runCatching { dpm.setLockTaskPackages(AdminReceiver.component(ctx), emptyArray()) }
             runCatching { dpm.clearDeviceOwnerApp(ctx.packageName) }
+        }
+        if (lm.isDeviceOwner()) {
+            // Wiping our state now would orphan a still-managed phone: no id to check in
+            // with, so no later Release could ever reach it. Keep it and retry next check-in.
+            val t = java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.US).format(java.util.Date())
+            p.cmdLog = ("$t release: device owner still set, will retry\n" + p.cmdLog).take(600)
+            return
         }
         p.clear()
         WorkManager.getInstance(ctx).cancelUniqueWork(CheckinWorker.UNIQUE)
