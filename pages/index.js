@@ -1437,7 +1437,7 @@ export default class App extends React.Component {
       '<div class="no-print" style="text-align:center;margin-top:24px;padding-top:16px;border-top:2px solid #0f6b4b;display:flex;justify-content:center;gap:10px;flex-wrap:wrap"><button type="button" onclick="goBack()" class="btn-back">← Back / واپس جائیں</button><a href="' + waUrl + '" target="_blank" class="btn-wa">💬 Send text / میسج بھیجیں</a><button type="button" onclick="window.print()" class="btn-print">🖨 Print / Save PDF</button></div>' +
       '<script>function goBack(){try{if(window.opener&&!window.opener.closed){window.close();return;}}catch(e){}if(window.history.length>1){window.history.back();}else{try{window.close();}catch(e){}window.location.href=window.location.origin||"/";}}window.addEventListener("keydown",function(e){if(e.key==="Escape")goBack();});</script>' +
       WA_PDF_SLOT + '</body></html>';
-    this.openPdfSheet(html, { title: titleText, text: waMsg, phone: rawPhone });
+    this.openPdfSheet(html, { title: titleText, phone: rawPhone });
   };
   exportUdharCSV = () => {
     const entries = this.activeUdpiEntries();
@@ -8364,7 +8364,7 @@ export default class App extends React.Component {
       if (html.includes(SHARE_SLOT) || html.includes(WA_PDF_SLOT)) {
         const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
         if (!this.state.pdfSheet) return;
-        shareViewUrl = URL.createObjectURL(new Blob([withWaPdf(withShareButton(html, dataUrl, file.name, text), dataUrl, file.name, text)], { type: 'text/html' }));
+        shareViewUrl = URL.createObjectURL(new Blob([withWaPdf(withShareButton(html, dataUrl, file.name, text), dataUrl, file.name)], { type: 'text/html' }));
         URL.revokeObjectURL(viewUrl);
       }
       this.setState({ pdfSheet: { ...this.state.pdfSheet, busy: false, file, canShare: canShareFile(file), viewUrl: shareViewUrl } });
@@ -8565,7 +8565,7 @@ export default class App extends React.Component {
     const ps = this.state.pdfSheet;
     const close = () => { if (ps.viewUrl) URL.revokeObjectURL(ps.viewUrl); this.setState({ pdfSheet: null }); };
     const send = async () => {
-      try { await navigator.share({ files: [ps.file], title: ps.title, ...(ps.text ? { text: ps.text.slice(0, 900) } : {}) }); }
+      try { await navigator.share({ files: [ps.file], ...(ps.text ? { title: ps.title, text: ps.text.slice(0, 900) } : {}) }); }
       catch (e) { if (e && e.name !== 'AbortError') downloadFile(ps.file); }
     };
     // WhatsApp (and WA Business) desktop apps aren't in the Windows share menu,
