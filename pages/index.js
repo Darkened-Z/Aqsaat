@@ -10,8 +10,8 @@ import { MODULE_KEYS, moduleOfRoute } from '../lib/modules';
 import { LoginCard, NewLoginFields, EditLoginFields, newLogin, ROLE_LABEL } from '../lib/ui/StaffLogin';
 import { Icon, icon } from '../lib/ui/icons';
 import SignPad from '../lib/ui/SignPad';
-import { htmlToPdfFile, canShareFile, downloadFile, safeFileName } from '../lib/htmlPdf';
-import { planSlipHtml, udharSlipHtml, receiptSlipHtml, dailyReportHtml, dailyReportText, REPORT_GROUPS, reportLineColor, DEFAULT_TAGLINE, SHARE_SLOT, withShareButton, signPlaces, applySignatures, stampLabels, setStamp, copyLabelOf, setCopyLabel, COPY_LABELS, fmtPhone } from '../lib/slip';
+import { htmlToPdfFile, photoToJpeg, canShareFile, downloadFile, safeFileName } from '../lib/htmlPdf';
+import { planSlipHtml, udharSlipHtml, receiptSlipHtml, dailyReportHtml, dailyReportText, REPORT_GROUPS, reportLineColor, DEFAULT_TAGLINE, SHARE_SLOT, withShareButton, signPlaces, applySignatures, addPictures, stampLabels, setStamp, copyLabelOf, setCopyLabel, COPY_LABELS, fmtPhone } from '../lib/slip';
 const AuditPanel = dynamic(() => import('./audit').then(m => m.Audit), { ssr: false, loading: panelLoading });
 const RecoveryPanel = dynamic(() => import('./recovery').then(m => m.Recovery), { ssr: false, loading: panelLoading });
 const AutomationPanel = dynamic(() => import('./automation').then(m => m.Automation), { ssr: false, loading: panelLoading });
@@ -8345,15 +8345,16 @@ export default class App extends React.Component {
     e.source.postMessage({ type: 'aqsat-pdf', dataUrl }, window.location.origin);
   };
 
-  openPdfSheet = async (baseHtml, { title, text, sigs, phone, stamp, copy } = {}) => {
+  openPdfSheet = async (baseHtml, { title, text, sigs, phone, stamp, copy, pics } = {}) => {
     if (!this._viewPdfListening) { window.addEventListener('message', this._onViewPdfRequest); this._viewPdfListening = true; }
     const name = safeFileName(title);
     let html = applySignatures(baseHtml, sigs);
     if (stamp != null) html = setStamp(html, stamp);
     if (copy) html = setCopyLabel(html, copy);
+    html = addPictures(html, pics);
     if (this.state.pdfSheet && this.state.pdfSheet.viewUrl) URL.revokeObjectURL(this.state.pdfSheet.viewUrl);
     const viewUrl = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
-    this.setState({ pdfSheet: { busy: true, title: title || 'Document', viewUrl, text: text || '', phone: phone || '', baseHtml, sigs: sigs || {}, places: signPlaces(baseHtml), stamp: stamp == null ? null : stamp, stampList: stampLabels(baseHtml), copy: copy || copyLabelOf(baseHtml) } });
+    this.setState({ pdfSheet: { busy: true, title: title || 'Document', viewUrl, text: text || '', phone: phone || '', baseHtml, sigs: sigs || {}, places: signPlaces(baseHtml), stamp: stamp == null ? null : stamp, stampList: stampLabels(baseHtml), copy: copy || copyLabelOf(baseHtml), pics: pics || [] } });
     try {
       const file = await htmlToPdfFile(html, name);
       if (!this.state.pdfSheet) return;
@@ -8370,6 +8371,21 @@ export default class App extends React.Component {
       if (!this.state.pdfSheet) return;
       this.setState({ pdfSheet: { ...this.state.pdfSheet, busy: false, error: true } });
     }
+  };
+
+  // Rebuild the open PDF with one thing changed (signature, stamp, copy, pictures).
+  _redoPdf = (patch) => {
+    const { baseHtml, title, text, phone, sigs, stamp, copy, pics } = this.state.pdfSheet;
+    return this.openPdfSheet(baseHtml, { title, text, phone, sigs, stamp, copy, pics, ...patch });
+  };
+  _attachPictures = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    const added = [];
+    for (const f of files) {
+      try { added.push(await photoToJpeg(f)); } catch (err) { alert('Could not open this picture / تصویر نہیں کھلی: ' + f.name); }
+    }
+    if (added.length && this.state.pdfSheet) this._redoPdf({ pics: [...this.state.pdfSheet.pics, ...added] });
   };
 
   // Lines the owner keeps on the daily WhatsApp sheet. A line tied to an app
@@ -8532,7 +8548,7 @@ export default class App extends React.Component {
       const v = this._signPad.current && this._signPad.current.value();
       if (!v) { alert('Sign in the box first. / پہلے دستخط کریں'); return; }
       this.setState({ slipSign: null });
-      this.openPdfSheet(ps.baseHtml, { title: ps.title, text: ps.text, phone: ps.phone, stamp: ps.stamp, copy: ps.copy, sigs: { ...ps.sigs, [place.i]: v } });
+      this._redoPdf({ sigs: { ...ps.sigs, [place.i]: v } });
     };
     const b = (label, onClick, primary) => h('button', { type: 'button', onClick, style: { flex: 1, height: 48, borderRadius: 12, border: primary ? 0 : '1px solid #e3dfd0', background: primary ? '#0f6b4b' : '#ffffff', color: primary ? '#ffffff' : '#1a2b1f', fontWeight: 800, fontSize: 15 } }, label);
     return h('div', { role: 'dialog', 'aria-modal': true, 'aria-label': 'Sign', style: { position: 'fixed', inset: 0, background: 'rgba(26,43,31,0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 70, padding: 12 } },
@@ -8570,14 +8586,21 @@ export default class App extends React.Component {
             h('div', { style: { fontWeight: 800, fontSize: 15, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, ps.title),
             h('div', { style: { fontSize: 12, color: '#5f6b5a' } }, ps.busy ? 'Making PDF… / پی ڈی ایف بن رہی ہے' : ps.error ? 'Could not make the PDF. Use View / Print instead.' : 'PDF ready / پی ڈی ایف تیار ہے'))),
         (ps.stampList && ps.stampList.length) || ps.copy ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6 } },
-          ...(ps.stampList || []).map(sp => { const on = ps.stamp === sp.k; return h('button', { key: 'st' + sp.k, type: 'button', disabled: ps.busy, onClick: () => this.openPdfSheet(ps.baseHtml, { title: ps.title, text: ps.text, phone: ps.phone, sigs: ps.sigs, copy: ps.copy, stamp: on ? null : sp.k }),
+          ...(ps.stampList || []).map(sp => { const on = ps.stamp === sp.k; return h('button', { key: 'st' + sp.k, type: 'button', disabled: ps.busy, onClick: () => this._redoPdf({ stamp: on ? null : sp.k }),
             style: { flex: 1, minHeight: 40, borderRadius: 10, fontWeight: 800, fontSize: 13, border: '1.5px ' + (on ? 'solid' : 'dashed') + ' #2b45b8', background: on ? '#e9edfb' : '#ffffff', color: '#2b45b8' } }, (on ? '✓ ' : '🔵 ') + 'Stamp · ' + sp.label); }),
-          ps.copy ? h('button', { type: 'button', disabled: ps.busy, onClick: () => this.openPdfSheet(ps.baseHtml, { title: ps.title, text: ps.text, phone: ps.phone, sigs: ps.sigs, stamp: ps.stamp, copy: ps.copy === 'Shop copy' ? (copyLabelOf(ps.baseHtml) === 'Shop copy' ? COPY_LABELS[0] : copyLabelOf(ps.baseHtml)) : 'Shop copy' }),
+          ps.copy ? h('button', { type: 'button', disabled: ps.busy, onClick: () => this._redoPdf({ copy: ps.copy === 'Shop copy' ? (copyLabelOf(ps.baseHtml) === 'Shop copy' ? COPY_LABELS[0] : copyLabelOf(ps.baseHtml)) : 'Shop copy' }),
             style: { flex: 1, minHeight: 40, borderRadius: 10, fontWeight: 700, fontSize: 12.5, border: '1px solid #e3dfd0', background: '#ffffff', color: '#1a2b1f' } }, '📄 ' + ps.copy + ' ⇄') : null) : null,
         ps.places && ps.places.length ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6 } },
           ps.places.map(pl => h('button', { key: pl.i, type: 'button', disabled: ps.busy, onClick: () => this.setState({ slipSign: pl }),
             style: { flex: '1 1 30%', minHeight: 40, padding: '6px 8px', borderRadius: 10, fontWeight: 700, fontSize: 12.5, border: ps.sigs[pl.i] ? '1px solid #bfe0cc' : '1.5px dashed #0f6b4b', background: ps.sigs[pl.i] ? '#eaf5ee' : '#ffffff', color: '#0f6b4b' } },
             (ps.sigs[pl.i] ? '✓ ' : '✍️ ') + pl.label))) : null,
+        h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' } },
+          ps.pics.map((src, i) => h('div', { key: 'pic' + i, style: { position: 'relative', width: 52, height: 52 } },
+            h('img', { src, alt: 'Picture ' + (i + 1), style: { width: 52, height: 52, objectFit: 'cover', borderRadius: 10, border: '1px solid #e3dfd0' } }),
+            h('button', { type: 'button', disabled: ps.busy, 'aria-label': 'Remove picture ' + (i + 1), onClick: () => this._redoPdf({ pics: ps.pics.filter((_, j) => j !== i) }), style: { position: 'absolute', top: -6, right: -6, width: 24, height: 24, borderRadius: 12, background: '#a4362b', color: '#ffffff', fontSize: 12, fontWeight: 800, border: '2px solid #ffffff', padding: 0, lineHeight: 1 } }, '✕'))),
+          h('label', { style: { flex: 1, minWidth: 120, minHeight: 44, borderRadius: 10, border: '1.5px dashed #a26a10', color: '#7a5100', background: '#fffaf0', fontWeight: 800, fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', cursor: 'pointer', opacity: ps.busy ? 0.5 : 1 } },
+            ps.pics.length ? '📷 Add more' : '📷 Attach picture / تصویر لگائیں',
+            h('input', { type: 'file', accept: 'image/*', multiple: true, disabled: ps.busy, 'aria-label': 'Attach picture', onChange: this._attachPictures, style: { display: 'none' } }))),
         ps.busy ? h('div', { style: { height: 6, borderRadius: 3, background: '#ece8dc', overflow: 'hidden' } }, h('div', { className: 'pdf-progress', style: { height: '100%', width: '40%', background: '#0f6b4b', borderRadius: 3 } })) : null,
         !ps.busy && ps.file && desktop ? btn('WhatsApp (laptop app) / واٹس ایپ', sendDesktopWa, true, { background: '#25D366' }) : null,
         ps.waHint ? h('div', { style: { fontSize: 12.5, lineHeight: 1.5, background: '#eaf5ee', color: '#0f6b4b', borderRadius: 10, padding: '8px 10px' } },
