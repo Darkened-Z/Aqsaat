@@ -25,7 +25,7 @@ export default async function handler(req, res) {
     if (sched[si].paid) { result = 'already'; return null; }
     const today = new Date().toISOString().slice(0, 10);
     const accId = (data.settings && data.settings.accounts && data.settings.accounts[0] && data.settings.accounts[0].id) || 'acc_cash';
-    sched[si] = { ...sched[si], paid: true, paidDate: today, amountPaid: sched[si].amount, lateFeeCharged: 0, accountId: accId, status: 'paid' };
+    sched[si] = { ...sched[si], paid: true, paidDate: today, amountPaid: sched[si].amount, accountId: accId, status: 'paid' };
     plans[pi] = { ...plan, schedule: sched, updatedAt: new Date().toISOString() };
     data.plans = plans;
     return data;
