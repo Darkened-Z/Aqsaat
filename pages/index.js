@@ -104,7 +104,7 @@ export default class App extends React.Component {
       customers: customers, products: products, plans: plans, udpiEntries: udpiEntries, ledger: ledger, invoices: [], staff: [],
       settings: {
         businessName: 'Sadar Electronics', shopName: 'Sadar Electronics', ownerName: 'Rehan Malik', city: 'Jhang',
-        graceDays: 3, lateFeeFlat: 500, lateFeePerDay: 0, maxLateFee: 2000,
+        graceDays: 3,
         accounts: [
           { id: 'acc_cash', name: 'Cash in Hand', nameUr: 'نقد', emoji: '💵', balance: 50000 },
           { id: 'acc_ep', name: 'EasyPaisa', nameUr: 'ایزی پیسہ', emoji: '📱', balance: 18000 },
@@ -124,7 +124,7 @@ export default class App extends React.Component {
     customers: null,
     products: null,
     plans: null,
-    newPlan: { customerId: '', productId: '', totalPrice: '', downPayment: '', months: 6, customMonths: '', installmentAmount: '', interestType: 'percent', interest: 12, interestAmount: '', startDate: this.todayStr(), graceDays: 0, lateFeeFlat: 0, lateFeePerDay: 0, imei: '', chassisNo: '', engineNo: '', serialNo: '', frequency: 'monthly', frequencyDays: 30, accountId: '' },
+    newPlan: { customerId: '', productId: '', totalPrice: '', downPayment: '', months: 6, customMonths: '', installmentAmount: '', interestType: 'percent', interest: 12, interestAmount: '', startDate: this.todayStr(), graceDays: 0, imei: '', chassisNo: '', engineNo: '', serialNo: '', frequency: 'monthly', frequencyDays: 30, accountId: '' },
     paymentAmount: '',
     menuOpen: false,
     deletePlanModal: { open: false, planId: null, pinInput: '' },
@@ -145,12 +145,11 @@ export default class App extends React.Component {
     planFilter: 'all',
     planPeriod: 'all',
     planCategory: '',
-    lateFeePanel: null,
     reportMonthPanel: null,
     editProductModal: { open: false, id: null, name: '', nameUr: '', category: 'Mobile', price: '', stock: '', emoji: '📦' },
     addProductOpen: false,
     newProduct: { name: '', nameUr: '', category: 'Mobile', price: '', costPrice: '', stock: '', emoji: '📦' },
-    settings: { graceDays: 0, lateFeeFlat: 0, lateFeePerDay: 0, maxLateFee: 0, businessName: '', ownerName: '', city: '', accounts: [{ id: 'acc_cash', name: 'Cash in Hand', nameUr: 'نقد', emoji: '💵', balance: 0 }, { id: 'acc_ep', name: 'EasyPaisa', nameUr: 'ایزی پیسہ', emoji: '📱', balance: 0 }, { id: 'acc_bank', name: 'Bank', nameUr: 'بینک', emoji: '🏦', balance: 0 }] },
+    settings: { graceDays: 0, businessName: '', ownerName: '', city: '', accounts: [{ id: 'acc_cash', name: 'Cash in Hand', nameUr: 'نقد', emoji: '💵', balance: 0 }, { id: 'acc_ep', name: 'EasyPaisa', nameUr: 'ایزی پیسہ', emoji: '📱', balance: 0 }, { id: 'acc_bank', name: 'Bank', nameUr: 'بینک', emoji: '🏦', balance: 0 }] },
     searchQuery: '',
     darkMode: false,
     pinLocked: false,
@@ -847,15 +846,6 @@ export default class App extends React.Component {
     this.setState({ pinModal: { open: true, callback: action, error: '', isResetPin: true }, pinModalInput: '' });
   };
 
-  computeLateFee(installment, plan) {
-    if (installment.paid) return 0;
-    const rules = plan.lateFee || this.state.settings;
-    const daysLate = -this.dayDiff(installment.dueDate) - (rules.graceDays || 0);
-    if (daysLate <= 0) return 0;
-    const fee = (rules.lateFeeFlat || 0) + daysLate * (rules.lateFeePerDay || 0);
-    return Math.min(fee, rules.maxLateFee || Infinity);
-  }
-
   fmtPKR(n) {
     if (n == null || isNaN(n)) return 'Rs 0';
     return 'Rs ' + Math.round(n).toLocaleString('en-PK');
@@ -1510,27 +1500,6 @@ export default class App extends React.Component {
     });
     window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
   };
-  calcUdharInterest = (personName) => {
-    const entries = this.activeUdpiEntries().filter(u => u.person.trim().toLowerCase() === personName.toLowerCase() && u.direction === 'lent' && !u.returned);
-    if (entries.length === 0) { alert('No outstanding amounts to calculate interest on.'); return; }
-    const rateStr = prompt('Enter monthly interest rate (%):\nماہانہ سود کی شرح (فیصد) درج کریں:', '2');
-    if (!rateStr) return;
-    const rate = parseFloat(rateStr) / 100;
-    const today = new Date(this.todayStr());
-    let totalInterest = 0;
-    let details = '';
-    entries.forEach(u => {
-      const start = new Date(u.date + 'T00:00:00');
-      const months = Math.max(0, (today - start) / (30 * 86400000));
-      const remaining = u.amount - (u.returnedAmount || 0);
-      const interest = Math.round(remaining * rate * months);
-      totalInterest += interest;
-      details += u.note || 'Entry';
-      details += ': ' + this.fmtPKR(remaining) + ' × ' + months.toFixed(1) + ' months = ' + this.fmtPKR(interest) + '\n';
-    });
-    alert('Interest Calculation for ' + personName + '\nRate: ' + rateStr + '% per month\n\n' + details + '\n━━━━━━━━━━━━━━━━━━━\nTotal Interest: ' + this.fmtPKR(totalInterest) + '\nPrincipal + Interest: ' + this.fmtPKR(entries.reduce((s, u) => s + (u.amount - (u.returnedAmount || 0)), 0) + totalInterest));
-  };
-
   buildUdharStatementText(personName, customNote = '', customTitle = '') {
     const entries = this.activeUdpiEntries().filter(u => u.person.trim().toLowerCase() === personName.toLowerCase());
     if (entries.length === 0) return '';
@@ -1970,8 +1939,7 @@ export default class App extends React.Component {
     const remaining = total - paidAmount;
     const next = pl.schedule.find(s => !s.paid);
     const overdue = pl.schedule.filter(s => !s.paid && this.dayDiff(s.dueDate) < 0);
-    const lateFees = overdue.reduce((a, s) => a + this.computeLateFee(s, pl), 0);
-    return { paid, paidAmount, total, remaining, next, overdue, lateFees, progress: total ? paidAmount / total : 0 };
+    return { paid, paidAmount, total, remaining, next, overdue, progress: total ? paidAmount / total : 0 };
   }
 
   customerStats(cId) {
@@ -2048,7 +2016,7 @@ export default class App extends React.Component {
     const plans = this.state.plans.map(pl => {
       if (pl.id !== ctx.planId) return pl;
       const schedule = pl.schedule.map(s => s.n === ctx.installmentN
-        ? { ...s, paid: true, paidDate: ctx.isEdit ? (s.paidDate || today) : today, amountPaid: amountCollected || s.amount, lateFeeCharged: ctx.isEdit ? s.lateFeeCharged : this.computeLateFee(s, pl), accountId: accId || undefined }
+        ? { ...s, paid: true, paidDate: ctx.isEdit ? (s.paidDate || today) : today, amountPaid: amountCollected || s.amount, accountId: accId || undefined }
         : s);
       const allPaid = schedule.every(s => s.paid);
       return { ...pl, schedule, status: allPaid ? 'completed' : pl.status };
@@ -2083,7 +2051,7 @@ export default class App extends React.Component {
       const plans = this.state.plans.map(pl => {
         if (pl.id !== planId) return pl;
         const schedule = pl.schedule.map(s => s.n === installmentN
-          ? { ...s, paid: false, paidDate: undefined, amountPaid: undefined, lateFeeCharged: undefined, accountId: undefined }
+          ? { ...s, paid: false, paidDate: undefined, amountPaid: undefined, accountId: undefined }
           : s);
         return { ...pl, schedule, status: 'active' };
       });
@@ -2158,7 +2126,7 @@ export default class App extends React.Component {
     const monthly = installAmt > 0 ? installAmt : (months > 0 ? Math.round(total2Pay / months) : 0);
     const voucherSeq = (this.state.plans.length + 1).toString().padStart(3, '0');
     const voucherNo = 'VCH-' + new Date().getFullYear() + '-' + voucherSeq;
-    const plan = { id: 'pl_' + Date.now().toString(36), voucherNo, customerId: np.customerId, productId: np.productId, total, down, months, interest: profitPct, monthly, installmentAmount: installAmt, startDate: this._localDateStr(start), status: 'active', schedule, imei: np.imei, chassisNo: np.chassisNo, engineNo: np.engineNo, serialNo: np.serialNo, frequency: np.frequency, frequencyDays: freqDays, accountId: np.accountId, soldBy: (np.soldBy !== undefined ? np.soldBy : this.defaultSeller()) || '', lateFee: { graceDays: parseInt(np.graceDays) || 0, lateFeeFlat: parseFloat(np.lateFeeFlat) || 0, lateFeePerDay: parseFloat(np.lateFeePerDay) || 0, maxLateFee: this.state.settings.maxLateFee } };
+    const plan = { id: 'pl_' + Date.now().toString(36), voucherNo, customerId: np.customerId, productId: np.productId, total, down, months, interest: profitPct, monthly, installmentAmount: installAmt, startDate: this._localDateStr(start), status: 'active', schedule, imei: np.imei, chassisNo: np.chassisNo, engineNo: np.engineNo, serialNo: np.serialNo, frequency: np.frequency, frequencyDays: freqDays, accountId: np.accountId, soldBy: (np.soldBy !== undefined ? np.soldBy : this.defaultSeller()) || '', lateFee: { graceDays: parseInt(np.graceDays) || 0 } };
     const customer = this.state.customers.find(c => c.id === np.customerId);
     const custName = customer ? customer.name : '';
     const prodName = product ? product.name : '';
@@ -2169,7 +2137,7 @@ export default class App extends React.Component {
       ledger.unshift({ id: 'le_' + (Date.now() + 1).toString(36), type: 'income', amount: down, accountId: np.accountId, category: 'Down Payment', note: prodName + ' — ' + custName + ' (' + voucherNo + ')', date: today, planRef: plan.id });
     }
     const updProducts = this.state.products.map(p => p.id === np.productId && p.stock > 0 ? { ...p, stock: p.stock - 1 } : p);
-    this.setState({ plans: [plan, ...this.state.plans], ledger, products: updProducts, newPlan: { customerId: '', productId: '', totalPrice: '', downPayment: '', months: 6, customMonths: '', installmentAmount: '', interestType: 'percent', interest: 12, interestAmount: '', startDate: this.todayStr(), graceDays: 0, lateFeeFlat: 0, lateFeePerDay: 0, imei: '', chassisNo: '', engineNo: '', serialNo: '', frequency: 'monthly', frequencyDays: 30, accountId: '' } });
+    this.setState({ plans: [plan, ...this.state.plans], ledger, products: updProducts, newPlan: { customerId: '', productId: '', totalPrice: '', downPayment: '', months: 6, customMonths: '', installmentAmount: '', interestType: 'percent', interest: 12, interestAmount: '', startDate: this.todayStr(), graceDays: 0, imei: '', chassisNo: '', engineNo: '', serialNo: '', frequency: 'monthly', frequencyDays: 30, accountId: '' } });
     this.go('customer', { id: np.customerId });
   };
 
@@ -2537,17 +2505,6 @@ export default class App extends React.Component {
   confirmDeletePlan = () => {
     const { planId } = this.state.deletePlanModal;
     this.setState({ plans: this.state.plans.map(p => p.id === planId ? { ...p, _deleted: true } : p), deletePlanModal: { open: false, planId: null, pinInput: '' } });
-  };
-
-  updatePlanLateFee = (planId, key, value) => {
-    this.setState({ plans: this.state.plans.map(pl =>
-      pl.id !== planId ? pl : { ...pl, lateFee: { ...(pl.lateFee || {}), [key]: value } }
-    )});
-  };
-
-  toggleLateFeePanel = (planId) => {
-    if (this.state.lateFeePanel === planId) { this.setState({ lateFeePanel: null }); return; }
-    this.requirePin(() => this.setState({ lateFeePanel: planId }));
   };
 
   toggleReportMonthPanel = (planId) => {
@@ -2982,7 +2939,6 @@ export default class App extends React.Component {
           emptyUr: 'کوئی واجب المعیاد قسط نہیں',
           renderItem: (r, i) => {
             const c = r.c; const p = r.p;
-            const lateFee = this.computeLateFee(r.s, r.pl);
             return h('div', {
               key: i,
               onClick: () => { closeKpiModal(); this.openPlan(r.pl); },
@@ -2994,7 +2950,6 @@ export default class App extends React.Component {
                 h('div', { style: { fontSize: 11, color: '#5a6a5f' } }, (p ? p.name : '') + ' · Installment #' + (r.s.n || r.s.month)),
                 h('div', { style: { display: 'flex', gap: 6, alignItems: 'center', marginTop: 3, flexWrap: 'wrap' } },
                   h('span', { style: { fontSize: 10, color: '#a4362b', fontWeight: 700, background: '#fee2e2', padding: '1px 6px', borderRadius: 4 } }, Math.abs(r.diff) + ' days late'),
-                  lateFee > 0 ? h('span', { style: { fontSize: 10, color: '#7c3aed', fontWeight: 700, background: '#f3e8ff', padding: '1px 6px', borderRadius: 4 } }, '+' + this.fmtPKR(lateFee) + ' late fee') : null,
                   h('span', { style: { fontSize: 10, color: '#7a7663' } }, 'Due: ' + (r.s.dueDate || '')),
                 ),
               ),
@@ -3146,7 +3101,6 @@ export default class App extends React.Component {
     })() : null;
 
     const todayBase = totalReceivedToday + cashToday;
-    const totalLateFees = plans.reduce((a, p) => a + this.planStats(p).lateFees, 0);
 
     const avatar = (c, tone) => h('div', { style: { width: 40, height: 40, borderRadius: 12, background: (c && c.color) || (tone === 'red' ? '#fdecea' : '#eaf5ee'), display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 13, color: '#3a2f1a', flexShrink: 0 } }, (c && c.avatar) || '?');
     const waBtn = (href) => h('a', { href, target: '_blank', rel: 'noopener', 'aria-label': 'Send WhatsApp reminder', title: 'Send reminder via WhatsApp', onClick: e => e.stopPropagation(), style: { width: 36, height: 36, borderRadius: 10, background: '#dcfce7', color: '#15803d', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } }, icon('whatsapp', 17));
@@ -3181,7 +3135,7 @@ export default class App extends React.Component {
       h('div', { className: 'kpi-grid kpi-new', style: { display: 'grid', gap: 12 } },
         kpiCard('Cash Today', 'آج کی وصولی', this.fmtPKR(cashToday), dueTodayList.length + ' due · ' + this.fmtPKR(totalReceivedToday) + ' received', 'green', () => this.setState({ dashKpiModal: 'today', dashKpiTab: dueTodayList.length > 0 ? 'due' : 'received' }), { hero: true, pct: todayBase > 0 ? totalReceivedToday / todayBase : 0 }),
         kpiCard('Upcoming (7d)', 'اگلے ۷ دن', this.fmtPKR(upcomingWeek), upcomingList.length + ' installments', 'amber', () => this.setState({ dashKpiModal: 'upcoming' })),
-        kpiCard('Overdue', 'بقایا', this.fmtPKR(overdueTotal), overdueCount + ' late · +' + this.fmtPKR(totalLateFees) + ' fees', 'red', () => this.setState({ dashKpiModal: 'overdue' })),
+        kpiCard('Overdue', 'بقایا', this.fmtPKR(overdueTotal), overdueCount + ' late', 'red', () => this.setState({ dashKpiModal: 'overdue' })),
         kpiCard('Outstanding', 'باقی رقم', this.fmtPKR(totalOutstanding), plans.filter(p => p.status === 'active').length + ' active plans', 'neutral', () => this.setState({ dashKpiModal: 'outstanding' })),
       ),
       (() => {
@@ -3514,7 +3468,6 @@ export default class App extends React.Component {
         h('div', { style: { textAlign: 'right' } },
           h('div', { style: { fontSize: 11, color: '#7a7663', textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600 } }, 'Remaining'),
           h('div', { className: 'mono', style: { fontSize: 20, fontWeight: 700, color: isOverdue ? '#a4362b' : '#1a2b1f' } }, this.fmtPKR(st.remaining)),
-          st.lateFees > 0 ? h('div', { style: { marginTop: 4, fontSize: 11, color: '#a4362b', fontWeight: 600 } }, '+ ', h('span', { className: 'mono' }, this.fmtPKR(st.lateFees)), ' late fees') : null,
         ),
       ),
       pl.status !== 'completed' ? h('div', { style: { marginTop: 14, padding: '10px 12px', borderRadius: 10, background: pl.handedOver ? '#eaf5ee' : '#fef3c7', border: '1px solid ' + (pl.handedOver ? '#bbf7d0' : '#f0e0b0'), display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
@@ -3561,7 +3514,6 @@ export default class App extends React.Component {
           h('button', { onClick: () => this.openPlanSlip(pl.id), title: 'Installment slip (PDF)', 'aria-label': 'Installment slip', style: { background: '#f4f1e6', color: '#1a2b1f', height: 38, padding: '0 12px', borderRadius: 10, fontSize: 12.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 } }, '🧾 Slip'),
           h('a', { href: '/agreement?plan=' + encodeURIComponent(pl.id), title: pl.agreement && pl.agreement.signedAt ? 'Agreement signed' : 'Installment agreement', 'aria-label': 'Installment agreement', style: { background: pl.agreement && pl.agreement.signedAt ? '#eaf5ee' : '#f4f1e6', color: '#0f6b4b', width: 38, height: 38, borderRadius: 10, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none' } }, icon(pl.agreement && pl.agreement.signedAt ? 'fileCheck' : 'file', 17)),
           h('button', { onClick: () => this.openDeletePlan(pl.id), 'aria-label': 'Delete plan', title: 'Delete plan', style: { background: '#fdecea', color: '#a4362b', width: 38, height: 38, borderRadius: 10, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' } }, icon('trash', 17)),
-          h('button', { onClick: () => this.toggleLateFeePanel(pl.id), title: 'Late fee settings', 'aria-label': 'Late fee settings', style: { background: this.state.lateFeePanel === pl.id ? '#fef3c7' : '#f4f1e6', color: '#a26a10', width: 38, height: 38, borderRadius: 10, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' } }, icon('sliders', 17)),
           h('button', { onClick: () => this.toggleReportMonthPanel(pl.id), title: 'Report month', 'aria-label': 'Report month', style: { background: this.state.reportMonthPanel === pl.id || pl.reportMonth ? '#eaf0ff' : '#f4f1e6', color: '#3b5bdb', width: 38, height: 38, borderRadius: 10, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' } }, icon('reports', 17)),
           pl.status !== 'completed' && st.next && c.phone
             ? h('a', { href: this.waPlanLink(c, p, pl, st.next), target: '_blank', rel: 'noopener', 'aria-label': 'WhatsApp reminder', title: 'Send reminder via WhatsApp', style: { background: '#dcfce7', color: '#15803d', width: 38, height: 38, borderRadius: 10, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none' } }, icon('whatsapp', 17))
@@ -3571,26 +3523,6 @@ export default class App extends React.Component {
             : null,
         ),
       ),
-      this.state.lateFeePanel === pl.id ? (() => {
-        const lf = pl.lateFee || this.state.settings;
-        const inp = { type: 'number', style: { width: '100%', border: '1px solid #f0e0b0', borderRadius: 8, padding: '7px 10px', fontSize: 13, background: '#fffdf5', outline: 'none', boxSizing: 'border-box' } };
-        const fld = (label, ur, key, val) => h('div', {},
-          h('div', { style: { fontSize: 10, fontWeight: 700, color: '#7a5a10', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 4 } }, label, ' ', h('span', { className: 'ur', style: { fontWeight: 400, textTransform: 'none' } }, ur)),
-          h('input', { ...inp, value: val, onChange: e => this.updatePlanLateFee(pl.id, key, parseFloat(e.target.value) || 0) }),
-        );
-        return h('div', { style: { marginTop: 14, padding: '14px 16px', background: '#fffdf0', border: '1px solid #f0e0b0', borderRadius: 12 } },
-          h('div', { style: { fontSize: 12, fontWeight: 700, color: '#7a5a10', marginBottom: 10, display: 'flex', justifyContent: 'space-between' } },
-            h('span', {}, 'Late Fee Settings ', h('span', { className: 'ur', style: { fontWeight: 400, color: '#a26a10' } }, 'جرمانہ')),
-            h('span', { style: { fontSize: 11, color: '#a26a10', fontWeight: 400 } }, 'Edits save instantly'),
-          ),
-          h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(130px,1fr))', gap: 10 } },
-            fld('Grace Days', 'مہلت', 'graceDays', lf.graceDays || 0),
-            fld('Flat Fee (Rs)', 'مقررہ', 'lateFeeFlat', lf.lateFeeFlat || 0),
-            fld('Per-Day Fee (Rs)', 'یومیہ', 'lateFeePerDay', lf.lateFeePerDay || 0),
-            fld('Max Fee (Rs)', 'زیادہ سے زیادہ', 'maxLateFee', lf.maxLateFee || 0),
-          ),
-        );
-      })() : null,
       this.state.reportMonthPanel === pl.id ? (() => {
         const now = new Date();
         const idPart = (pl.id || '').replace(/^pl_/, '');
@@ -3829,7 +3761,7 @@ export default class App extends React.Component {
           ),
           h('div', { className: 'pr-next' },
             h('div', { style: { fontSize: 13.5, fontWeight: 700, color: dueLabel[1] } }, dueLabel[0]),
-            !done && nextS ? h('div', { className: 'mono', style: { fontSize: 12, color: '#7a7663' } }, this.fmtPKR((late ? oldestLate : nextS).amount) + (st.lateFees > 0 ? ' + ' + this.fmtPKR(st.lateFees) + ' fee' : '')) : null,
+            !done && nextS ? h('div', { className: 'mono', style: { fontSize: 12, color: '#7a7663' } }, this.fmtPKR((late ? oldestLate : nextS).amount)) : null,
           ),
           h('div', { className: 'pr-rem' },
             h('div', { className: 'mono', style: { fontSize: 16, fontWeight: 700, color: late ? '#a4362b' : '#1a2b1f' } }, this.fmtPKR(st.remaining)),
@@ -4766,12 +4698,9 @@ export default class App extends React.Component {
       ]),
       h('div', { style: { height: 16 } }),
       this.card([
-        h('div', { style: { fontSize: 16, fontWeight: 700, marginBottom: 4 } }, 'Late Fee Rules'),
-        h('div', { style: { fontSize: 12, color: '#7a7663', marginBottom: 8 } }, 'Defaults for new plans.'),
+        h('div', { style: { fontSize: 16, fontWeight: 700, marginBottom: 4 } }, 'Grace Period'),
+        h('div', { style: { fontSize: 12, color: '#7a7663', marginBottom: 8 } }, 'Days after the due date before an overdue phone can lock. No charge is added.'),
         row('Grace period (days)', 'مہلت کے دن', h('input', { type: 'number', value: st.graceDays, onChange: e => setS('graceDays', parseInt(e.target.value) || 0), style: inp })),
-        row('Flat late fee (Rs)', 'مقررہ جرمانہ', h('input', { type: 'number', value: st.lateFeeFlat, onChange: e => setS('lateFeeFlat', parseFloat(e.target.value) || 0), style: inp })),
-        row('Per-day late fee (Rs)', 'یومیہ جرمانہ', h('input', { type: 'number', value: st.lateFeePerDay, onChange: e => setS('lateFeePerDay', parseFloat(e.target.value) || 0), style: inp })),
-        row('Maximum late fee (Rs)', 'زیادہ سے زیادہ', h('input', { type: 'number', value: st.maxLateFee, onChange: e => setS('maxLateFee', parseFloat(e.target.value) || 0), style: inp })),
       ]),
       h('div', { style: { height: 16 } }),
       this.card([
@@ -6933,7 +6862,6 @@ export default class App extends React.Component {
       ),
       h('div', { style: { display: 'flex', gap: 5, marginBottom: 14, flexWrap: 'wrap' } },
         entries.some(u => !u.returned) ? h('button', { onClick: () => this.bulkSettle(personName), style: { padding: '6px 12px', borderRadius: 8, background: '#e8f5e9', color: '#0f6b4f', fontWeight: 700, fontSize: 11, border: '1px solid #c8e6c9' } }, '✓ Settle All') : null,
-        balance > 0 ? h('button', { onClick: () => this.calcUdharInterest(personName), style: { padding: '6px 12px', borderRadius: 8, background: '#fef3c7', color: '#b45309', fontWeight: 700, fontSize: 11, border: '1px solid #fcd34d' } }, '📊 Interest') : null,
         h('button', { onClick: () => {
           const current = meta.notes || '';
           const v = prompt('Notes for ' + personName + ':\n' + personName + ' کے بارے میں نوٹس:', current);
@@ -8178,8 +8106,6 @@ export default class App extends React.Component {
     const c = this._planCustomer(pl);
     const p = this._planProduct(pl);
     const s = pl.schedule.find(x => x.n === ctx.installmentN);
-    const lateFee = this.computeLateFee(s, pl);
-    const totalDue = s.amount + lateFee;
     return h('div', { onClick: this.closePayment, style: { position: 'fixed', inset: 0, background: 'rgba(26,43,31,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50, padding: 20, backdropFilter: 'blur(4px)' } },
       h('div', { onClick: e => e.stopPropagation(), style: { background: '#ffffff', borderRadius: 20, padding: 28, width: '100%', maxWidth: 440, animation: 'slideIn .2s ease' } },
         h('div', { style: { display: 'flex', gap: 14, alignItems: 'center', marginBottom: 20 } },
@@ -8198,9 +8124,7 @@ export default class App extends React.Component {
             h('span', { className: 'mono', style: { fontSize: 20, fontWeight: 700, color: '#7a7663' } }, 'Rs'),
             h('input', { type: 'number', autoFocus: true, value: this.state.paymentAmount, onChange: e => this.setState({ paymentAmount: e.target.value }), className: 'mono', style: { fontSize: 36, fontWeight: 800, letterSpacing: '-0.02em', border: 'none', borderBottom: '2px solid #0f6b4b', background: 'transparent', outline: 'none', width: 160, textAlign: 'center', color: '#1a2b1f' } }),
           ),
-          h('div', { style: { fontSize: 11, color: '#7a7663', marginTop: 6 } }, '✎ رقم تبدیل کر سکتے ہیں · Due ' + this.fmtDate(s.dueDate) + ' · Full: ' + this.fmtPKR(totalDue)),
-          lateFee > 0 ? h('div', { style: { marginTop: 10, padding: '6px 10px', background: '#fdecea', color: '#a4362b', borderRadius: 8, fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6 } },
-            h('span', { className: 'mono', style: { fontWeight: 700 } }, this.fmtPKR(s.amount)), ' installment + ', h('span', { className: 'mono', style: { fontWeight: 700 } }, this.fmtPKR(lateFee)), ' late fee') : null,
+          h('div', { style: { fontSize: 11, color: '#7a7663', marginTop: 6 } }, '✎ رقم تبدیل کر سکتے ہیں · Due ' + this.fmtDate(s.dueDate) + ' · Full: ' + this.fmtPKR(s.amount)),
         ),
         h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 } },
           h('div', { style: { fontSize: 12, fontWeight: 600, color: '#3a4a3f' } }, 'Receive in account'),
@@ -8330,7 +8254,6 @@ export default class App extends React.Component {
       product: r.product && r.product.name, voucherNo: r.plan.voucherNo,
       n: r.installment.n, count: r.plan.schedule.length,
       amount: r.amountCollected != null ? r.amountCollected : r.installment.amount,
-      lateFee: r.installment.lateFeeCharged || 0,
       account: String(r.accountName || '').replace(/^[^\p{L}\p{N}]+/u, ''),
       paid: st.paidAmount, paidCount: st.paid.length, remaining: st.remaining,
       next: st.next ? { dueDate: st.next.dueDate, amount: st.next.amount } : null,
