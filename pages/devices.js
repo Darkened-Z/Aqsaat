@@ -573,7 +573,8 @@ export default class Devices extends React.Component {
       field('SIM lock', d.simMode === 'lock' && d.lockMode === 'force_unlock' ? modeTxt + ' (alert only while unlocked)' : modeTxt),
       base.length ? field('Registered', simList(base)) : null,
       this.simPending(d) && slots.length ? field('In phone now', simList(slots.map(x => x.iccid).filter(Boolean))) : null,
-      info ? field('FRP', !info.frpSupported ? <span style={{ color: C.amber }}>Not supported (needs Android 11+)</span>
+      info ? field('FRP', this.unmanaged(d) ? <span style={{ color: C.red }}>Off — app not set up with the QR</span>
+        : !info.frpSupported ? <span style={{ color: C.amber }}>Not supported (needs Android 11+)</span>
         : info.frpIds ? <span style={{ color: C.green }}>Armed · {info.frpIds.split(',').length} account{info.frpIds.includes(',') ? 's' : ''}</span>
         : <span style={{ color: C.red }}>Not armed — set the shop account above</span>) : null,
       info && (info.pinned || info.pinFix) ? field('Screen pinning', info.pinned
@@ -667,6 +668,16 @@ export default class Devices extends React.Component {
   // phone's last report already disagrees with the registered SIM.
   simPending = (d) => !!(d.simChangedAt || d.simMismatch);
 
+  // The app only controls a phone set up from the QR (Device Owner). Installed any
+  // other way it can't hold its lock screen, read the SIM or block uninstall. Such a
+  // phone reports no blocks at all; an enrolled managed phone always has some.
+  unmanaged = (d) => {
+    const info = d.info;
+    if (!d.claimed || !info || d.status === 'released' || d.status === 'deleted') return false;
+    if (info.diag != null) return !String(info.diag).split('|')[1]?.trim();
+    return info.sdk >= 30 && info.frpSupported === false;
+  };
+
   // The phone missed a heartbeat, so its last SIM report is stale. It locks itself
   // offline (SimGuard) without ever telling the server, so the panel stays silent.
   simUnconfirmed = (d) => {
@@ -682,6 +693,7 @@ export default class Devices extends React.Component {
     if (d.status === 'lost') f.push([C.red, 'Lost']);
     else if (d.status === 'released') f.push([C.ink, 'Released']);
     else if (d.status !== 'deleted') {
+      if (this.unmanaged(d)) f.push([C.red, "Can't lock · not set up with QR"]);
       if (d.current === 'lock') f.push([C.red, this.simPending(d) ? 'Locked (SIM)' : d.lockMode === 'force_lock' ? 'Locked by shop' : 'Locked']);
       else if (d.current === 'warn') f.push([C.amber, 'Warning']);
       if (d.lockMode === 'force_unlock') f.push([C.mut, 'Unlocked by shop']);
@@ -1004,13 +1016,19 @@ export default class Devices extends React.Component {
                     <button onClick={() => this.rename(d)} style={link}>✏️ Rename</button>
                     {badge(d.current)}
                   </div>
+                  {this.unmanaged(d) ? (
+                    <div style={{ background: '#fdecea', border: '1px solid #f3b4ab', color: '#8a2a20', borderRadius: 8, padding: '10px 12px', margin: '0 0 12px', fontSize: 13, lineHeight: 1.5 }}>
+                      <b>⚠ This phone is not protected.</b> The lock app was installed without the setup QR, so it cannot hold the lock screen, read the SIM, arm FRP or stop being uninstalled. Lock and SIM lock will not work.
+                      <br /><b>Fix:</b> enroll it again above (Enroll a new phone, same plan) and show its setup QR. Factory-reset the phone, tap the first welcome screen 6 times and scan. Once the new record checks in, delete this one.
+                    </div>
+                  ) : null}
 
                   {section('🔒 Lock', [
                     field('Mode', ({ auto: 'Auto — follows plan', force_lock: 'Locked by shop', force_unlock: 'Unlocked by shop' })[mode] || mode),
                     field('Status', d.status),
                     d.unlockUntil ? field('Temporary unlock', this.timedNote(d)) : null,
                     field('Calls', d.callMode === 'shop_only' ? <span style={{ color: C.red }}>Only {d.allowNumber || '—'}</span> : 'All allowed'),
-                    live ? field('Control', d.instant ? 'Instant' : 'At next check-in (~6h)') : null,
+                    live ? field('Control', this.unmanaged(d) ? <span style={{ color: C.red }}>None — the customer can close the lock screen or uninstall the app</span> : d.instant ? 'Instant' : 'At next check-in (~6h)') : null,
                   ])}
 
                   {section('📱 Phone', [
