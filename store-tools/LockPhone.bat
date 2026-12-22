@@ -44,7 +44,27 @@ echo(
 echo  Looking for the phone...
 "%ADB%" start-server >nul 2>&1
 "%ADB%" wait-for-device
-echo  Phone found. Installing the lock app...
+echo  Phone found. Checking for accounts...
+REM An account on the phone makes Android refuse the lock step, so stop before installing anything.
+"%ADB%" shell dumpsys account > "%~dp0accounts.txt" 2>&1
+findstr /C:"Account {name=" "%~dp0accounts.txt" > "%~dp0found.txt"
+if !errorlevel!==0 (
+  color 0C
+  echo(
+  echo  ============================================================
+  echo    STOP - THIS PHONE HAS AN ACCOUNT ON IT.
+  echo  ============================================================
+  type "%~dp0found.txt"
+  echo(
+  echo  Nothing was installed. Factory reset the phone, skip every
+  echo  account screen ^(Google, Tecno, Xiaomi, Vivo...^), then retry.
+  del "%~dp0accounts.txt" "%~dp0found.txt" >nul 2>&1
+  echo(
+  pause
+  exit /b
+)
+del "%~dp0accounts.txt" "%~dp0found.txt" >nul 2>&1
+echo  No accounts. Installing the lock app...
 "%ADB%" install -r "%APK%"
 
 echo  Applying the lock...
@@ -52,8 +72,15 @@ echo  Applying the lock...
 type "%~dp0result.txt"
 echo(
 
-findstr /C:"Success" "%~dp0result.txt" >nul
-if !errorlevel!==0 (
+set OK=0
+findstr /C:"Success" "%~dp0result.txt" >nul && set OK=1
+REM Run again on a phone that is already locked-ready: the app is already its owner.
+if !OK!==0 (
+  "%ADB%" shell dpm list-owners > "%~dp0owners.txt" 2>&1
+  findstr /C:"com.warraich.devicelock" "%~dp0owners.txt" >nul && set OK=1
+  del "%~dp0owners.txt" >nul 2>&1
+)
+if !OK!==1 (
   color 0A
   echo  ============================================================
   echo    DONE!  THIS PHONE IS NOW LOCKED-READY.
@@ -66,6 +93,12 @@ if !errorlevel!==0 (
   echo  ============================================================
   echo    IT DID NOT WORK.
   echo  ============================================================
+  REM A lock app that is not the phone's owner can't lock anything, so take it off
+  REM rather than let the phone be enrolled half set up.
+  "%ADB%" uninstall com.warraich.devicelock >nul 2>&1
+  echo  The lock app has been REMOVED from the phone. Do NOT create
+  echo  or type an enrollment code for this phone yet.
+  echo(
   echo  Most common reason: a Google account is still on the phone.
   echo  Factory reset again, DO NOT add any account, then retry.
   echo  If it still fails, send this screen to the owner.
