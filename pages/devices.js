@@ -1020,6 +1020,10 @@ export default class Devices extends React.Component {
                     <div style={{ background: '#fdecea', border: '1px solid #f3b4ab', color: '#8a2a20', borderRadius: 8, padding: '10px 12px', margin: '0 0 12px', fontSize: 13, lineHeight: 1.5 }}>
                       <b>⚠ This phone is not protected.</b> The lock app was installed without the setup QR, so it cannot hold the lock screen, read the SIM, arm FRP or stop being uninstalled. Lock and SIM lock will not work.
                       <br /><b>Fix:</b> enroll it again above (Enroll a new phone, same plan) and show its setup QR. Factory-reset the phone, tap the first welcome screen 6 times and scan. Once the new record checks in, delete this one.
+                      <div className="ur" dir="rtl" style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid #f3b4ab', fontSize: 14, lineHeight: 1.9 }}>
+                        <b>⚠ یہ فون محفوظ نہیں ہے۔</b> لاک ایپ سیٹ اپ QR کے بغیر انسٹال ہوئی ہے، اس لیے یہ فون نہ لاک ہو سکتا ہے، نہ SIM لاک کام کرے گا، اور گاہک ایپ ہٹا بھی سکتا ہے۔
+                        <br /><b>حل:</b> اوپر «Enroll a new phone» میں یہی پلان چن کر نیا اندراج بنائیں اور اس کا سیٹ اپ QR کھولیں۔ فون Factory Reset کریں، پہلی اسکرین پر 6 بار ٹیپ کریں اور QR اسکین کریں۔ نیا فون یہاں نظر آ جائے تو یہ پرانا ریکارڈ ڈیلیٹ کر دیں۔
+                      </div>
                     </div>
                   ) : null}
 

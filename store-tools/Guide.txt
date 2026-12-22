@@ -5,6 +5,7 @@
 
 اس فولڈر میں:
   - LockPhone.bat      ← یہ چلانی ہے
+  - msg.ps1            ← اردو پیغامات (اسے نہ ہٹائیں)
   - یہ گائیڈ (اردو + انگریزی)
 
 ایک دفعہ کی تیاری (صرف پہلی بار):
@@ -28,7 +29,7 @@
 7) کمپیوٹر پر **LockPhone.bat** پر ڈبل کلک کریں۔
    (اگر نیلی "Windows protected your PC" اسکرین آئے تو
     "More info" > "Run anyway" دبائیں)
-8) اسکرین پر کہے تو کوئی بھی بٹن دبائیں۔
+8) اردو پیغام آئے تو پڑھ کر OK دبائیں۔
 9) جب سبز رنگ میں **DONE!** آئے تو فون تیار ہے۔
 10) aqsaat.vercel.app/devices پر جا کر، پلان منتخب کر کے
     نیا انرولمنٹ بنائیں — **7 حروف کا کوڈ** ملے گا۔
@@ -62,6 +63,7 @@
 
 In this folder:
   - LockPhone.bat      <- run this
+  - msg.ps1            <- the Urdu messages (keep it next to LockPhone.bat)
   - this guide (Urdu + English)
 
 ONE-TIME SETUP
@@ -80,7 +82,7 @@ FOR EACH NEW PHONE
  7) Double-click LockPhone.bat.
     (If a blue "Windows protected your PC" box appears:
      More info > Run anyway.)
- 8) Press any key when it asks.
+ 8) Read the Urdu message and press OK.
  9) Green "DONE!" = phone is ready.
 10) On aqsaat.vercel.app/devices, pick the plan and create the
     enrollment. You get a 7-character code.
