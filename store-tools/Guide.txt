@@ -37,8 +37,10 @@
 13) فون پر Developer options > USB debugging واپس **بند** کر دیں۔
 
 -----------------------------------------------------
-اگر "IT DID NOT WORK" آئے:
+اگر "IT DID NOT WORK" یا "STOP" آئے:
 -----------------------------------------------------
+  - ٹول لاک ایپ فون سے ہٹا دیتا ہے۔ اس فون کا کوڈ **نہ** بنائیں نہ ڈالیں —
+    ورنہ فون لاک نہیں ہو سکے گا۔
   - عام وجہ: فون پر کوئی اکاؤنٹ موجود ہے (Google / Xiaomi / Vivo وغیرہ)۔
     Settings > Accounts سے ہٹائیں یا دوبارہ Factory Reset کریں۔
   - "Phone found" نہ آئے: کیبل بدلیں، اور فون پر Allow دبایا ہے یہ چیک کریں۔
@@ -86,7 +88,9 @@ FOR EACH NEW PHONE
 12) The Devices page shows a green "App active" under the phone.
 13) Turn USB debugging back OFF on the phone.
 
-IF IT SAYS "IT DID NOT WORK"
+IF IT SAYS "IT DID NOT WORK" OR "STOP"
+  - The tool removes the lock app. Do NOT create or type a code for this
+    phone: it would show in Devices but could never be locked.
   - Usually an account is still on the phone (Google / Xiaomi / Vivo etc.).
     Remove it in Settings > Accounts, or factory reset again.
   - "Phone found" never appears: try another cable and check you
