@@ -6,6 +6,7 @@ cd /d "%~dp0"
 echo "%~dp0" | find /I "%TEMP%" >nul && ( echo  Please EXTRACT the ZIP first ^(right-click ^> Extract All^), then run LockPhone.bat from that folder. & pause & exit /b )
 
 set ADB=%~dp0platform-tools\adb.exe
+REM Same build as the setup QR (newest), not device-lock.apk which feeds self-updates.
 set APK=%~dp0device-lock.apk
 set PKG=com.warraich.devicelock/.AdminReceiver
 REM Urdu pop-up for each step; the console text below stays in English.
@@ -28,7 +29,7 @@ if not exist "%ADB%" (
 
 REM ---- Refresh the lock app; keep the bundled copy if offline ----
 echo  Getting the latest lock app...
-powershell -NoProfile -Command "try{Invoke-WebRequest 'https://aqsaat.vercel.app/device-lock.apk' -OutFile 'device-lock.new'}catch{exit 1}"
+powershell -NoProfile -Command "try{Invoke-WebRequest 'https://aqsaat.vercel.app/device-lock-setup.apk' -OutFile 'device-lock.new'}catch{exit 1}"
 if not errorlevel 1 ( move /y "device-lock.new" "%APK%" >nul ) else ( del "device-lock.new" >nul 2>&1 & echo  No internet - using the lock app included in this folder. )
 if not exist "%APK%" ( echo  COULD NOT DOWNLOAD LOCK APP - connect to internet and try again. & %MSG% noapk & exit /b )
 
