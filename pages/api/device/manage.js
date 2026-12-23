@@ -1,6 +1,6 @@
 import { supabaseAdmin, SHOP_ID } from '../../../lib/serverAuth';
 import { requireModule } from '../../../lib/staff';
-import { evaluate, unlockCode, UNLOCK_CODE_KINDS, LATEST_APP_VERSION } from '../../../lib/deviceLock';
+import { evaluate, lockedWithoutDues, unlockCode, UNLOCK_CODE_KINDS, LATEST_APP_VERSION } from '../../../lib/deviceLock';
 import { pokeDevices } from '../../../lib/fcm';
 import { SIM_MODES, simLabels, cleanSimNumber, simChanged } from '../../../lib/simLock';
 import { newCommand, pending } from '../../../lib/deviceCommands';
@@ -30,7 +30,7 @@ export default async function handler(req, res) {
       id: dev.id, label: dev.label, status: dev.status, lockMode: dev.lock_mode,
       customer: custName(dev.customer_id), plan: planLabel(dev.plan_id),
       lastCheckin: dev.last_checkin, lastAction: dev.last_action,
-      current: evaluate(dev, d).action,
+      current: evaluate(dev, d).action, noDues: lockedWithoutDues(dev, d),
       unlockCode: unlockCode(dev.secret),
       unlockCodes: UNLOCK_CODE_KINDS.map(([k, label]) => ({ label, code: unlockCode(dev.secret, undefined, k) })),
       unlockUntil: dev.unlock_until && Date.parse(dev.unlock_until) > Date.now() ? dev.unlock_until : null,

@@ -160,7 +160,7 @@ export default class Devices extends React.Component {
     const plan = shop ? (shop.plans || []).find(p => p.id === d.planId) : null;
     const cust = shop ? (shop.customers || []).find(c => c.id === d.customerId) : null;
     const prod = plan && shop ? (shop.products || []).find(pr => pr.id === plan.productId) : null;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = new Date(Date.now() + 5 * 3600000).toISOString().slice(0, 10);
     const sched = plan ? (plan.schedule || []).slice().sort((a, b) => (a.n || 0) - (b.n || 0)) : [];
     const unpaid = sched.filter(s => !s.paid);
     const overdue = unpaid.filter(s => s.dueDate && s.dueDate < today);
@@ -694,7 +694,7 @@ export default class Devices extends React.Component {
     else if (d.status === 'released') f.push([C.ink, 'Released']);
     else if (d.status !== 'deleted') {
       if (this.unmanaged(d)) f.push([C.red, "Can't lock · not set up with QR"]);
-      if (d.current === 'lock') f.push([C.red, this.simPending(d) ? 'Locked (SIM)' : d.lockMode === 'force_lock' ? 'Locked by shop' : 'Locked']);
+      if (d.current === 'lock') f.push([C.red, this.simPending(d) ? 'Locked (SIM)' : d.lockMode === 'force_lock' ? (d.noDues ? 'Locked by shop · nothing overdue' : 'Locked by shop') : 'Locked']);
       else if (d.current === 'warn') f.push([C.amber, 'Warning']);
       if (d.lockMode === 'force_unlock') f.push([C.mut, 'Unlocked by shop']);
       if (d.unlockUntil) f.push([C.amber, 'Temp unlock']);

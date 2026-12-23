@@ -1,14 +1,15 @@
-import { requireMember } from '../../../lib/serverAuth';
+import { requireModule } from '../../../lib/staff';
+import { pkToday } from '../../../lib/recovery';
 import { updateShopData } from '../../../lib/shopData';
 import { pokeDevices } from '../../../lib/fcm';
 
-// Owner-only. Marks one installment paid so the phone won't auto-lock. Writes the
+// Device Lock logins only. Marks one installment paid so the phone won't auto-lock. Writes the
 // same fields the main app writes (paid/paidDate/amountPaid/accountId), and bumps
 // the plan's updatedAt so the union-by-id sync merge keeps this change. Account
 // balances in the app are computed from these fields, so nothing else to touch.
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
-  if (!(await requireMember(req, res))) return;
+  if (!(await requireModule(req, res, 'devices'))) return;
 
   const { planId, n } = req.body || {};
   if (!planId || n == null) return res.status(400).json({ error: 'planId and n required' });
@@ -23,10 +24,11 @@ export default async function handler(req, res) {
     const si = sched.findIndex(s => s && s.n === n);
     if (si < 0) { result = 'no-inst'; return null; }
     if (sched[si].paid) { result = 'already'; return null; }
-    const today = new Date().toISOString().slice(0, 10);
-    const accId = (data.settings && data.settings.accounts && data.settings.accounts[0] && data.settings.accounts[0].id) || 'acc_cash';
+    const today = pkToday();
+    const accounts = ((data.settings && data.settings.accounts) || []).filter(a => a && !a._deleted);
+    const accId = (accounts.find(a => a.id === plan.accountId) || accounts[0] || { id: 'acc_cash' }).id;
     sched[si] = { ...sched[si], paid: true, paidDate: today, amountPaid: sched[si].amount, accountId: accId, status: 'paid' };
-    plans[pi] = { ...plan, schedule: sched, updatedAt: new Date().toISOString() };
+    plans[pi] = { ...plan, schedule: sched, status: sched.every(s => s.paid) ? 'completed' : plan.status, updatedAt: new Date().toISOString() };
     data.plans = plans;
     return data;
   });

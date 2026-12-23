@@ -1,6 +1,6 @@
 import crypto from 'crypto';
-import { supabaseAdmin, SHOP_ID, requireMember } from '../../lib/serverAuth';
-import { requireRole } from '../../lib/staff';
+import { supabaseAdmin, SHOP_ID } from '../../lib/serverAuth';
+import { requireRole, requireModule } from '../../lib/staff';
 import { updateShopData } from '../../lib/shopData';
 import { planFacts, termsFor, parseSignature } from '../../lib/agreement';
 
@@ -17,11 +17,11 @@ async function signedUrls(paths) {
   return out;
 }
 
-// Shop members only. GET: what goes on the agreement (+ signature images if signed).
+// Logins with Customers or Plans. GET: what goes on the agreement (+ signature images if signed).
 // POST sign: stores the drawn signatures privately and stamps the plan.
 // POST terms: the shop's own clauses (the device-lock consent clause is fixed).
 export default async function handler(req, res) {
-  if (!(await requireMember(req, res))) return;
+  if (!(await requireModule(req, res, ['customers', 'plans']))) return;
   const load = async () => ((await supabaseAdmin.from('shops').select('data').eq('id', SHOP_ID).single()).data || {}).data || {};
 
   if (req.method === 'GET') {

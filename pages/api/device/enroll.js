@@ -1,11 +1,12 @@
-import { supabaseAdmin, SHOP_ID, requireMember } from '../../../lib/serverAuth';
+import { supabaseAdmin, SHOP_ID } from '../../../lib/serverAuth';
+import { requireModule } from '../../../lib/staff';
 import { newDeviceId, newSecret, newClaimCode } from '../../../lib/deviceLock';
 
-// Owner-only. Creates a device record and returns the string the counter PC
+// Device Lock logins only. Creates a device record and returns the string the counter PC
 // pastes/scans into the phone app before provisioning Device Owner.
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
-  if (!(await requireMember(req, res))) return;
+  if (!(await requireModule(req, res, 'devices'))) return;
 
   const { planId, customerId, label, graceDays } = req.body || {};
   const id = newDeviceId();
