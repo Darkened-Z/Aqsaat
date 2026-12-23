@@ -3976,13 +3976,22 @@ export default class App extends React.Component {
       return a + profit * (paidTotal / scheduleTotal);
     }, 0);
 
+    // Rolling 12 months, not Jan-Dec: a plan moved to next year's report month
+    // needs a bar, and January must not wipe last year off the charts.
+    const monthsEnding = (y, m) => Array.from({ length: 12 }, (_, i) => {
+      const d = new Date(y, m - 11 + i, 1);
+      return {
+        key: d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'),
+        label: d.toLocaleDateString('en', { month: 'short' }),
+        full: d.toLocaleDateString('en', { month: 'short', year: 'numeric' }),
+      };
+    });
+    const lastReportKey = this.activePlans().reduce((a, pl) => (pl.reportMonth > a ? pl.reportMonth : a), curYear + '-' + String(curMonth + 1).padStart(2, '0'));
+    const reportMonths = monthsEnding(Number(lastReportKey.slice(0, 4)), Number(lastReportKey.slice(5, 7)) - 1);
+    const dueMonths = monthsEnding(curYear, curMonth + 6);
+
     const monthlyData = {};
-    for (let i = 0; i < 12; i++) {
-      const d = new Date(curYear, i, 1);
-      const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
-      const label = d.toLocaleDateString('en', { month: 'short' });
-      monthlyData[key] = { label, collected: 0, profitEarned: 0, plans: 0, down: 0 };
-    }
+    reportMonths.forEach(({ key, label, full }) => { monthlyData[key] = { label, full, collected: 0, profitEarned: 0, plans: 0, down: 0 }; });
     this.activePlans().forEach(pl => {
       const createdKey = (() => {
         if (pl.reportMonth) return pl.reportMonth;
@@ -4013,12 +4022,7 @@ export default class App extends React.Component {
     const curKey = curYear + '-' + String(curMonth + 1).padStart(2, '0');
 
     const expectedProfitData = {};
-    for (let i = 0; i < 12; i++) {
-      const d = new Date(curYear, i, 1);
-      const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
-      const label = d.toLocaleDateString('en', { month: 'short' });
-      expectedProfitData[key] = { label, expected: 0 };
-    }
+    dueMonths.forEach(({ key, label }) => { expectedProfitData[key] = { label, expected: 0 }; });
     this.activePlans().forEach(pl => {
       const profit = profitOf(pl);
       const scheduleTotal = pl.schedule.reduce((s, x) => s + x.amount, 0) || 1;
@@ -4036,12 +4040,7 @@ export default class App extends React.Component {
     const maxExpected = Math.max(...epKeys.map(k => expectedProfitData[k].expected), 1);
 
     const planProfitData = {};
-    for (let i = 0; i < 12; i++) {
-      const d = new Date(curYear, i, 1);
-      const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
-      const label = d.toLocaleDateString('en', { month: 'short' });
-      planProfitData[key] = { label, profit: 0 };
-    }
+    reportMonths.forEach(({ key, label }) => { planProfitData[key] = { label, profit: 0 }; });
     this.activePlans().forEach(pl => {
       const cKey = (() => {
         if (pl.reportMonth) return pl.reportMonth;
@@ -4199,7 +4198,7 @@ export default class App extends React.Component {
                 const md = monthlyData[k];
                 const isCur = k === curKey;
                 return h('tr', { key: k, style: isCur ? { background: '#fdfcf8' } : {} },
-                  h('td', { style: { ...tblCell, textAlign: 'left', fontWeight: isCur ? 700 : 600, color: isCur ? '#0f6b4b' : '#1a2b1f' } }, md.label, isCur ? ' ●' : ''),
+                  h('td', { style: { ...tblCell, textAlign: 'left', fontWeight: isCur ? 700 : 600, color: isCur ? '#0f6b4b' : '#1a2b1f' } }, md.full, isCur ? ' ●' : ''),
                   h('td', { className: 'mono', style: { ...tblCell, color: '#0f6b4b' } }, this.fmtPKR(md.collected)),
                   h('td', { className: 'mono', style: tblCell }, this.fmtPKR(md.down)),
                   h('td', { className: 'mono', style: { ...tblCell, color: '#a26a10' } }, this.fmtPKR(Math.round(md.profitEarned))),
