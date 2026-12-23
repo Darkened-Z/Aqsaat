@@ -2,6 +2,8 @@ import React from 'react';
 import Head from 'next/head';
 import { supabase, SHOP_ID, getSessionSafe } from '../lib/supabase';
 import { diffShop } from '../lib/auditDiff';
+import { mergeSettings, sameSettings } from '../lib/mergeSettings';
+import { addMonths, dueDay } from '../lib/addMonths';
 import dynamic from 'next/dynamic';
 
 const panelLoading = () => <div style={{ padding: 30, color: '#7a7663' }}>Loading…</div>;
@@ -429,6 +431,7 @@ export default class App extends React.Component {
     if (this._syncChannel) { supabase.removeChannel(this._syncChannel); this._syncChannel = null; }
     clearTimeout(this._syncTimer);
     this._syncSnapshot = null;
+    this._settingsBase = null;
     this._pendingSync = false;
     localStorage.removeItem('aqsat_data');
     localStorage.removeItem('aqsat_pin');
@@ -530,6 +533,7 @@ export default class App extends React.Component {
     // 1.2s push timer fires reverts the user's last edit.
     const local = rawLocal ? this._stampLocalChanges(rawLocal) : null;
     const merged = local ? this._mergeData(local, d) : { customers: d.customers || [], products: d.products || [], plans: d.plans || [], settings: d.settings || this.state.settings, ledger: d.ledger || [], udpiEntries: d.udpiEntries || [], invoices: d.invoices || [], staff: d.staff || [] };
+    const settingsBase = JSON.parse(JSON.stringify(d.settings || {}));
     const settings = merged.settings || this.state.settings;
     if (!settings.accounts || !settings.accounts.length) {
       settings.accounts = [{ id: 'acc_cash', name: 'Cash in Hand', nameUr: 'نقد', emoji: '💵', balance: 0 }, { id: 'acc_ep', name: 'EasyPaisa', nameUr: 'ایزی پیسہ', emoji: '📱', balance: 0 }, { id: 'acc_bank', name: 'Bank', nameUr: 'بینک', emoji: '🏦', balance: 0 }];
@@ -540,6 +544,7 @@ export default class App extends React.Component {
     if (cloudPin) { payload.savedPin = cloudPin; if (!this._pinUnlocked && !this._isStaff()) payload.pinLocked = true; }
     this._saveLocal(merged);
     this._syncSnapshot = this._snapshotOf(merged);
+    this._settingsBase = settingsBase;
     this.setState(payload, () => { this.processRecurring(); this._pushIfAhead(merged, d); });
   };
 
@@ -548,6 +553,7 @@ export default class App extends React.Component {
     try { const raw = localStorage.getItem('aqsat_data'); if (raw) localData = JSON.parse(raw); } catch (e) {}
     if (localData && localData.customers) {
       if (!this._syncSnapshot) this._syncSnapshot = this._snapshotOf(localData);
+      if (!this._settingsBase) this._settingsBase = localData.settingsBase || localData.settings || null;
       this.setState({ customers: localData.customers || [], products: localData.products || [], plans: localData.plans || [], settings: localData.settings || this.state.settings, ledger: localData.ledger || [], udpiEntries: localData.udpiEntries || [], invoices: localData.invoices || [], staff: localData.staff || [], ...extra });
       return (localData.plans?.length || 0) + (localData.customers?.length || 0);
     }
@@ -631,6 +637,7 @@ export default class App extends React.Component {
         this._fromCloud = true;
         this._saveLocal(merged);
         this._syncSnapshot = this._snapshotOf(merged);
+        this._settingsBase = data.data.settings || {};
         const cloudPin = (merged.settings || {}).pin || '';
         if (cloudPin) localStorage.setItem('aqsat_pin', cloudPin);
         this.setState({ customers: merged.customers, products: merged.products, plans: merged.plans, settings: merged.settings, ledger: merged.ledger || [], udpiEntries: merged.udpiEntries || [], invoices: merged.invoices || [], staff: merged.staff || [], syncStatus: 'synced', ...(cloudPin ? { savedPin: cloudPin } : {}) }, () => this._pushIfAhead(merged, data.data));
@@ -650,7 +657,8 @@ export default class App extends React.Component {
       const c = new Map((cloud[k] || []).filter(r => r && r.id).map(r => [r.id, r]));
       return (merged[k] || []).some(r => r && r.id && (!c.has(r.id) || (r.updatedAt || '') > (c.get(r.id).updatedAt || '')));
     });
-    if (ahead) { clearTimeout(this._syncTimer); this._syncTimer = setTimeout(this.pushToSupabase, 1200); }
+    const settingsAhead = !this._holdAsk && !sameSettings(merged.settings, cloud.settings);
+    if (ahead || settingsAhead) { clearTimeout(this._syncTimer); this._syncTimer = setTimeout(this.pushToSupabase, 1200); }
   };
 
   // Signature of every row as last seen in sync, so we can tell which rows this
@@ -714,26 +722,7 @@ export default class App extends React.Component {
       customers: mergeArr(local.customers, cloud.customers),
       products: mergeArr(local.products, cloud.products),
       plans: mergeArr(local.plans, cloud.plans),
-      settings: (() => {
-        // For string fields, a blank local value should never overwrite a real cloud
-        // value — the blank comes from the initial React state, not a user edit.
-        const c = cloud.settings || {}, l = local.settings || {};
-        const merged = { ...c, ...l };
-        // Settings blocks written from other pages/servers carry their own
-        // updatedAt; the newer copy wins instead of whichever device pushed last.
-        Object.keys(c).forEach(k => {
-          const cv = c[k], lv = l[k];
-          if (cv && typeof cv === 'object' && !Array.isArray(cv) && cv.updatedAt && (!lv || !lv.updatedAt || cv.updatedAt > lv.updatedAt)) merged[k] = cv;
-        });
-        // By id, so an account the server adds (online payments) survives a push
-        // from a device that loaded before it existed.
-        if (l.accounts || c.accounts) merged.accounts = mergeArr(l.accounts, c.accounts);
-        if ((c.pinAt || '') > (l.pinAt || '')) { merged.pin = c.pin; merged.pinAt = c.pinAt; }
-        ['businessName', 'ownerName', 'city'].forEach(k => {
-          if (!(l[k] || '').trim() && (c[k] || '').trim()) merged[k] = c[k];
-        });
-        return merged;
-      })(),
+      settings: mergeSettings(this._settingsBase, local.settings, cloud.settings),
       ledger: mergeArr(local.ledger, cloud.ledger),
       udpiEntries: mergeArr(local.udpiEntries, cloud.udpiEntries),
       invoices: mergeArr(local.invoices, cloud.invoices),
@@ -750,7 +739,7 @@ export default class App extends React.Component {
     const localData = { customers, products, plans, settings, ledger: ledger || [], udpiEntries: udpiEntries || [], invoices: invoices || [], staff: staff || [] };
     // No connection: keep the work safely on the device and wait for 'online'.
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      this._saveLocal(localData);
+      this._saveLocal({ ...localData, settingsBase: this._settingsBase });
       this._pendingSync = true;
       this.setState({ syncStatus: 'offline' });
       return;
@@ -789,6 +778,7 @@ export default class App extends React.Component {
       this._saveLocal(merged);
       this._pendingSync = false;
       this._syncSnapshot = this._snapshotOf(merged);
+      this._settingsBase = merged.settings || {};
       this._flushPokes();
       // Edits made while this push was in flight are not in `merged`; keep them
       // (they differ from the snapshot, so the next push stamps and sends them).
@@ -804,14 +794,14 @@ export default class App extends React.Component {
         changed.forEach(r => m.set(r.id, r));
         out[k] = Array.from(m.values());
       });
-      if (cur.settings !== localData.settings) { editedDuringPush = true; out.settings = { ...merged.settings, ...cur.settings }; }
+      if (cur.settings !== localData.settings) { editedDuringPush = true; out.settings = mergeSettings(localData.settings, cur.settings, merged.settings); }
       this._fromCloud = true;
       this.setState({ customers: out.customers, products: out.products, plans: out.plans, settings: out.settings, ledger: out.ledger || [], udpiEntries: out.udpiEntries || [], invoices: out.invoices || [], staff: out.staff || [], syncStatus: editedDuringPush ? 'syncing' : 'synced' });
       if (editedDuringPush) this._pushAgain = true;
     } catch(e) {
       // Keep the full local copy — every collection, udpiEntries included — and
       // push nothing. A partial object here used to wipe the whole Udhar Book.
-      this._saveLocal(localData);
+      this._saveLocal({ ...localData, settingsBase: this._settingsBase });
       this._pendingSync = true;
       const off = typeof navigator !== 'undefined' && navigator.onLine === false;
       this.setState({ syncStatus: off ? 'offline' : 'error', syncError: off ? '' : ((e && e.message) || 'sync failed') });
@@ -2011,12 +2001,13 @@ export default class App extends React.Component {
   confirmPayment = () => {
     const ctx = this.state.paymentContext;
     const today = this.todayStr();
-    const amountCollected = parseFloat(this.state.paymentAmount) || 0;
+    const amountCollected = parseFloat(this.state.paymentAmount);
+    if (!(amountCollected > 0)) { alert('Enter the amount received\nوصول شدہ رقم درج کریں'); return; }
     const accId = this.state.paymentAccountId;
     const plans = this.state.plans.map(pl => {
       if (pl.id !== ctx.planId) return pl;
       const schedule = pl.schedule.map(s => s.n === ctx.installmentN
-        ? { ...s, paid: true, paidDate: ctx.isEdit ? (s.paidDate || today) : today, amountPaid: amountCollected || s.amount, accountId: accId || undefined }
+        ? { ...s, paid: true, paidDate: ctx.isEdit ? (s.paidDate || today) : today, amountPaid: amountCollected, accountId: accId || undefined }
         : s);
       const allPaid = schedule.every(s => s.paid);
       return { ...pl, schedule, status: allPaid ? 'completed' : pl.status };
@@ -2030,7 +2021,7 @@ export default class App extends React.Component {
     if (ctx.isEdit) {
       this.setState({ plans, paymentModalOpen: false });
     } else {
-      this.setState({ plans, paymentModalOpen: false, receiptOpen: true, receiptData: { receiptNo: 'RCP-' + Date.now().toString().slice(-6), customer, product, plan: pl, installment: s, date: today, amountCollected: amountCollected || s.amount, accountName: acc ? acc.emoji + ' ' + acc.name : '' } });
+      this.setState({ plans, paymentModalOpen: false, receiptOpen: true, receiptData: { receiptNo: 'RCP-' + Date.now().toString().slice(-6), customer, product, plan: pl, installment: s, date: today, amountCollected: amountCollected, accountName: acc ? acc.emoji + ' ' + acc.name : '' } });
     }
   }
   // Payment changes wake the plan's locked phone, but only after they are in the
@@ -2102,9 +2093,8 @@ export default class App extends React.Component {
       let remaining = total2Pay;
       let i = 0;
       while (remaining > 0.5 && i < 999) {
-        const d = new Date(start);
+        const d = np.frequency === 'days' ? new Date(start) : addMonths(start, i);
         if (np.frequency === 'days') d.setDate(d.getDate() + i * freqDays);
-        else d.setMonth(d.getMonth() + i);
         const amt = Math.min(Math.round(remaining), installAmt);
         schedule.push({ n: i + 1, dueDate: this._localDateStr(d), amount: amt, paid: false, paidDate: null });
         remaining -= amt;
@@ -2113,9 +2103,8 @@ export default class App extends React.Component {
     } else {
       const equalAmt = fixedMonths > 0 ? Math.round(total2Pay / fixedMonths) : 0;
       for (let i = 0; i < fixedMonths; i++) {
-        const d = new Date(start);
+        const d = np.frequency === 'days' ? new Date(start) : addMonths(start, i);
         if (np.frequency === 'days') d.setDate(d.getDate() + i * freqDays);
-        else d.setMonth(d.getMonth() + i);
         // Last installment absorbs the rounding remainder so the schedule sums to total2Pay exactly.
         const amount = i === fixedMonths - 1 ? Math.round(total2Pay - equalAmt * (fixedMonths - 1)) : equalAmt;
         schedule.push({ n: i + 1, dueDate: this._localDateStr(d), amount, paid: false, paidDate: null });
@@ -2565,9 +2554,8 @@ export default class App extends React.Component {
     const paidSum = paidList.reduce((a, s) => a + this._cashPaid(s), 0);
     const remain = Math.max(0, Math.round(total2Pay - paidSum));
     const stepDate = (idx) => {
-      const d = new Date(startBase);
+      const d = freq === 'days' ? new Date(startBase) : addMonths(startBase, idx);
       if (freq === 'days') d.setDate(d.getDate() + idx * freqDays);
-      else d.setMonth(d.getMonth() + idx);
       return this._localDateStr(d);
     };
     let unpaidAmounts = [];
@@ -2590,9 +2578,8 @@ export default class App extends React.Component {
     const lastKnown = oldUnpaid.length ? oldUnpaid[oldUnpaid.length - 1].dueDate
       : (paidList.length ? paidList[paidList.length - 1].dueDate : startBase);
     const stepFrom = (base, k) => {
-      const d = new Date(base);
+      const d = freq === 'days' ? new Date(base) : addMonths(base, k, dueDay(startBase, base));
       if (freq === 'days') d.setDate(d.getDate() + k * freqDays);
-      else d.setMonth(d.getMonth() + k);
       return this._localDateStr(d);
     };
     unpaidAmounts.forEach((amt, j) => {
