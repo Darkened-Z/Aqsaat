@@ -40,7 +40,7 @@ function isCacheable(req) {
   if (url.pathname.startsWith('/api/')) return false;      // always live
   // Customer-facing pages carry one customer's details; never keep them on
   // a phone that someone else may pick up.
-  if (url.pathname.startsWith('/portal') || url.pathname.startsWith('/pay/')) return false;
+  if (url.pathname.startsWith('/pay/')) return false;
   return true;
 }
 

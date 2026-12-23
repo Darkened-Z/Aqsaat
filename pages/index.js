@@ -2234,27 +2234,6 @@ export default class App extends React.Component {
     this.setState({ installmentAutoSending: false });
     alert('Auto Reminders Done!\n\n✓ Sent: ' + sent + (failed > 0 ? '\n✕ Failed: ' + failed : '') + '\n\nTotal: ' + overdueList.length);
   };
-  getPortalLink = (phone) => {
-    const base = typeof window !== 'undefined' ? window.location.origin : '';
-    return base + '/portal?phone=' + (phone || '').replace(/[^0-9]/g, '');
-  };
-  sharePortalLink = async (customer) => {
-    if (!customer.phone) { alert('No phone number for ' + customer.name); return; }
-    const link = this.getPortalLink(customer.phone);
-    const biz = this.state.settings.businessName || 'Aqsat';
-    const msg = 'السلام وعلیکم ' + customer.name + '! 🙏\n\n' + biz + ' کی طرف سے آپ کا کسٹمر پورٹل:\n\n🔗 ' + link + '\n\nاس لنک سے آپ اپنی اقساط کی تفصیلات دیکھ سکتے ہیں:\n• قسطوں کی رقم اور تاریخیں\n• ادائیگی کی حالت\n• باقی رقم\n\nشکریہ 🙏';
-    const result = await this.sendWhatsAppAPI(customer.phone, msg);
-    if (result.ok) alert('✓ Portal link sent to ' + customer.name + '!');
-    else {
-      const waNum = '92' + customer.phone.replace(/\D/g, '').replace(/^0/, '');
-      window.open('https://wa.me/' + waNum + '?text=' + encodeURIComponent(msg), '_blank');
-    }
-  };
-  copyPortalLink = (phone) => {
-    const link = this.getPortalLink(phone);
-    if (navigator.clipboard) { navigator.clipboard.writeText(link).then(() => alert('Portal link copied!\nپورٹل لنک کاپی ہو گیا')); }
-    else { prompt('Copy this link:', link); }
-  };
   exportBackup = () => {
     const data = { customers: this.state.customers, products: this.state.products, plans: this.state.plans, settings: this.state.settings, ledger: this.state.ledger || [], udpiEntries: this.state.udpiEntries || [], invoices: this.state.invoices || [], staff: this.state.staff || [], exportedAt: new Date().toISOString(), version: 2 };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -3392,10 +3371,6 @@ export default class App extends React.Component {
                 menuItem('✎ Edit customer', () => this.openEditCustomer(c.id)),
                 nextInst && c.phone ? menuItem('💬 WhatsApp (type it myself)', () => window.open(this.waLink(c.phone, c.name, nextInst.amount, nextInst.dueDate), '_blank', 'noopener')) : null,
                 c.phone ? menuItem('📞 Call', () => { window.location.href = 'tel:' + c.phone; }) : null,
-                c.phone ? h('div', { style: { height: 1, background: '#f2eee2', margin: '4px 6px' } }) : null,
-                c.phone ? menuItem('🔗 Send portal link', () => this.sharePortalLink(c)) : null,
-                c.phone ? menuItem('📋 Copy portal link', () => this.copyPortalLink(c.phone)) : null,
-                c.phone ? menuItem('👁 Preview portal', () => window.open(this.getPortalLink(c.phone), '_blank', 'noopener')) : null,
                 h('div', { style: { height: 1, background: '#f2eee2', margin: '4px 6px' } }),
                 menuItem('🗑 Delete customer', () => this.deleteCustomer(c.id), true),
               ) : null,
@@ -4556,7 +4531,6 @@ export default class App extends React.Component {
           h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
             r.c.phone && h('a', { href: this.waLink(r.c.phone, r.c.name, r.s.amount, r.s.dueDate), target: '_blank', rel: 'noopener', style: { background: '#25D366', color: 'white', padding: '8px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' } }, '💬 Manual'),
             h('button', { onClick: () => this.sendInstallmentReminder(r.c, r.pl, r.p, r.s), disabled: this.state.installmentAutoSending, style: { background: this.state.installmentAutoSending ? '#94a3b8' : '#0f6b4b', color: 'white', padding: '8px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600 } }, '🤖 Auto'),
-            h('a', { href: this.getPortalLink(r.c.phone), target: '_blank', rel: 'noopener', style: { background: '#f4f1e6', color: '#3a4a3f', padding: '8px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' } }, '🔗 Portal'),
             r.c.phone ? h('a', { href: 'tel:' + r.c.phone, style: { background: '#f4f1e6', color: '#3a4a3f', padding: '8px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' } }, '📞 Call') : null,
             h('button', { onClick: () => this.openPayment(r.pl.id, r.s.n), style: { background: '#0f6b4b', color: 'white', padding: '8px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600 } }, 'Collect'),
           ),
@@ -4697,23 +4671,11 @@ export default class App extends React.Component {
       ]),
       h('div', { style: { height: 16 } }),
       this.card([
-        h('div', { style: { fontSize: 16, fontWeight: 700, marginBottom: 4 } }, 'Customer Portal'),
-        h('div', { className: 'ur', style: { fontSize: 12, color: '#7a7663', marginBottom: 8 } }, 'کسٹمر پورٹل'),
-        h('div', { style: { fontSize: 12, color: '#7a7663', marginBottom: 12 } }, 'Share this link with customers so they can check their installment details, payment status, and remaining balance.'),
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '12px', background: '#f4f6f3', borderRadius: 10, border: '1px solid #e6eae5' } },
-          h('div', { style: { flex: 1, fontSize: 12, color: '#3a4a3f', fontFamily: 'monospace', wordBreak: 'break-all' } }, (typeof window !== 'undefined' ? window.location.origin : '') + '/portal?phone=CUSTOMER_PHONE'),
-          h('button', { type: 'button', onClick: () => { const link = (typeof window !== 'undefined' ? window.location.origin : '') + '/portal'; if (navigator.clipboard) navigator.clipboard.writeText(link).then(() => alert('Portal base link copied!\nپورٹل لنک کاپی ہو گیا')); else prompt('Copy this link:', link); }, style: { padding: '8px 14px', borderRadius: 8, background: '#0f6b4b', color: 'white', fontWeight: 600, fontSize: 12, flexShrink: 0, border: 'none', cursor: 'pointer' } }, '📋 Copy'),
-        ),
-        h('div', { style: { fontSize: 11, color: '#8b978f', marginTop: 8 } }, '💡 Each customer gets a unique link with their phone number. You can also share portal links from individual customer profiles.'),
-      ]),
-      h('div', { style: { height: 16 } }),
-      this.card([
         h('div', { style: { fontSize: 16, fontWeight: 700, marginBottom: 4 } }, 'Quick Links'),
         h('div', { className: 'ur', style: { fontSize: 12, color: '#7a7663', marginBottom: 12 } }, 'اہم لنکس'),
         ...[
           ['Aqsat App (Main)', 'اقساط ایپ', 'https://aqsaat.vercel.app', '📱'],
           ['Udhar Book Portal', 'ادھار بک', 'https://udharbook-wheat.vercel.app', '📒'],
-          ['Customer Portal', 'کسٹمر پورٹل', (typeof window !== 'undefined' ? window.location.origin : '') + '/portal', '👤'],
         ].map(([label, ur, url, icon]) =>
           h('div', { key: label, style: { display: 'flex', alignItems: 'center', gap: 10, padding: '12px 0', borderTop: '1px solid #f2eee2' } },
             h('div', { style: { fontSize: 20, width: 36, textAlign: 'center', flexShrink: 0 } }, icon),

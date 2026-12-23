@@ -65,7 +65,7 @@ export default function Document() {
     return 'width='+Math.round(w/S)+', initial-scale='+S+', maximum-scale='+S;
   };
   var v=window.__aqsatVp();
-  if(!v||location.pathname.indexOf('/portal')===0)return;
+  if(!v)return;
   var m=document.querySelector('meta[name=viewport]');
   if(!m){m=document.createElement('meta');m.name='viewport';document.head.appendChild(m);}
   m.content=v;
