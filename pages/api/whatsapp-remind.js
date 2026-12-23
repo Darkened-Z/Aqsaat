@@ -1,9 +1,11 @@
-import { supabaseAdmin, SHOP_ID, requireMember } from '../../lib/serverAuth';
+import { supabaseAdmin, SHOP_ID } from '../../lib/serverAuth';
+import { requireModule } from '../../lib/staff';
+import { pkToday } from '../../lib/recovery';
 const wa = require('../../lib/whatsapp');
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
-  if (!(await requireMember(req, res))) return;
+  if (!(await requireModule(req, res, 'udharbook'))) return;
 
   const status = wa.getStatus();
   if (status.status !== 'ready') {
@@ -18,7 +20,7 @@ export default async function handler(req, res) {
   const customers = (d.customers || []).filter(c => !c._deleted);
   const settings = d.settings || {};
   const udharMeta = settings.udharMeta || {};
-  const today = new Date().toISOString().split('T')[0];
+  const today = pkToday();
 
   const people = {};
   entries.forEach(u => {

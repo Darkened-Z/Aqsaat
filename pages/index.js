@@ -938,7 +938,7 @@ export default class App extends React.Component {
       return sum + (pl.schedule || []).filter(s => s.paid && s.accountId === accId)
         .reduce((a, s) => a + (s.amountPaid || s.amount || 0), 0);
     }, 0);
-    const fromLedger = (this.state.ledger || []).filter(le => !le._deleted && le.accountId === accId && this._isPlanLedgerEntry(le))
+    const fromLedger = this.activeLedger().filter(le => le.accountId === accId && this._isPlanLedgerEntry(le))
       .reduce((sum, le) => sum + (le.type === 'income' ? le.amount : -le.amount), 0);
     return fromInstallments + fromLedger;
   }
@@ -946,10 +946,15 @@ export default class App extends React.Component {
     return this.activeUdpiEntries().filter(u => u.accountId === accId)
       .reduce((sum, u) => {
         if (u.returned) return sum;
-        return sum + (u.direction === 'borrowed' ? u.amount : -u.amount);
+        const left = u.amount - (u.returnedAmount || 0);
+        return sum + (u.direction === 'borrowed' ? left : -left);
       }, 0);
   }
-  activeLedger() { return (this.state.ledger || []).filter(le => !le._deleted); }
+  // A deleted plan takes its own cost and down payment rows out of the totals with it.
+  activeLedger() {
+    const dead = new Set((this.state.plans || []).filter(p => p && p._deleted).map(p => p.id));
+    return (this.state.ledger || []).filter(le => !le._deleted && !(dead.size && le.planRef && dead.has(le.planRef) && this._isPlanLedgerEntry(le)));
+  }
   ledgerCategories() {
     return {
       income: [
@@ -1121,12 +1126,23 @@ export default class App extends React.Component {
     }
   };
   closeUdpiModal = () => this.setState({ udpiModal: { ...this.state.udpiModal, open: false } });
-  submitUdpiEntry = () => {
-    const m = this.state.udpiModal;
+  submitUdpiEntry = async () => {
+    if (this._udpiSaving) return;
+    let m = this.state.udpiModal;
     const amount = parseFloat(m.amount);
     if (!amount || amount <= 0) { alert('Enter a valid amount'); return; }
     if (!m.person.trim()) { alert('Enter person name / نام درج کریں'); return; }
     if (!m.accountId) { alert('Select an account'); return; }
+    // Wait for the photo's link: saving the picture itself makes every sync heavier.
+    if (String(m.photo || '').startsWith('data:')) {
+      this._udpiSaving = true;
+      this.setState({ udpiBusy: true });
+      const url = await Promise.race([this._photoLink(m.photo), new Promise(r => setTimeout(r, 15000, null))]);
+      this._udpiSaving = false;
+      this.setState({ udpiBusy: false });
+      if (!this.state.udpiModal.open) return;
+      if (url) m = { ...m, photo: url };
+    }
     const udpiEntries = [...(this.state.udpiEntries || [])];
     const ledger = [...(this.state.ledger || [])];
     const person = m.person.trim();
@@ -1157,6 +1173,7 @@ export default class App extends React.Component {
       if (input === null) return;
       const returnAmt = parseFloat(input);
       if (!returnAmt || returnAmt <= 0) return;
+      if (returnAmt > remaining) { alert('Only ' + this.fmtPKR(remaining) + ' is left on this entry.\nاس اندراج میں صرف ' + this.fmtPKR(remaining) + ' باقی ہے۔'); return; }
       const newReturnedAmount = Math.min((u.returnedAmount || 0) + returnAmt, u.amount);
       const fullyReturned = newReturnedAmount >= u.amount;
       const partialReturns = [...(u.partialReturns || []), { amount: returnAmt, date: this.todayStr(), id: 'pr_' + Date.now().toString(36) }];
@@ -1460,14 +1477,23 @@ export default class App extends React.Component {
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
       const preview = c.toDataURL('image/jpeg', 0.72);
       this.setState({ udpiModal: { ...this.state.udpiModal, photo: preview } });
-      const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.72));
-      const url = blob && await this._uploadReceipt(blob);
+      const url = await this._photoLink(preview);
       if (url && this.state.udpiModal && this.state.udpiModal.photo === preview) {
         this.setState({ udpiModal: { ...this.state.udpiModal, photo: url } });
       }
     };
     img.onerror = () => { URL.revokeObjectURL(src); alert('Could not read this photo\nتصویر نہیں کھل سکی'); };
     img.src = src;
+  };
+  // One upload per picture, shared by the picker and Save.
+  _photoLink = (dataUrl) => {
+    if (!this._photoJob || this._photoJob.of !== dataUrl) {
+      const job = { of: dataUrl };
+      job.link = fetch(dataUrl).then(r => r.blob()).then(this._uploadReceipt).catch(() => null)
+        .then(url => { if (!url && this._photoJob === job) this._photoJob = null; return url; });
+      this._photoJob = job;
+    }
+    return this._photoJob.link;
   };
   _uploadReceipt = async (blob) => {
     try {
@@ -1603,7 +1629,7 @@ export default class App extends React.Component {
     if (isNaN(d) || d < 1) { alert('Enter a valid number'); return; }
     const today = new Date(this.todayStr() + 'T00:00:00');
     today.setDate(today.getDate() + d);
-    const reminderDate = today.toISOString().split('T')[0];
+    const reminderDate = this._localDateStr(today);
     this.setUdharMeta(personName, 'reminderDate', reminderDate);
     alert('Reminder set for ' + reminderDate + '\n' + personName + ' کے لیے یاد دہانی ' + reminderDate + ' کو');
   };
@@ -2031,7 +2057,16 @@ export default class App extends React.Component {
     if (!this._pokePlans || !this._pokePlans.size) return;
     const planIds = Array.from(this._pokePlans);
     this._pokePlans.clear();
-    this.apiFetch('/api/device/poke', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ planIds }) }).catch(() => {});
+    this.apiFetch('/api/device/poke', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ planIds }) })
+      .then(r => r.json()).then(j => this._askUnlock(j.stillLocked)).catch(() => {});
+  };
+  // The customer has paid what was due, but the shop's own lock is still on.
+  _askUnlock = async (phones) => {
+    for (const d of phones || []) {
+      if (!this.canUse('devices') || this._isSalesman()) { alert(d.label + '\n\nPaid, but still locked by the shop. Ask the owner to unlock it.\nادائیگی ہو گئی، مگر فون دکان نے لاک کیا ہوا ہے۔ مالک سے کھلوائیں۔'); continue; }
+      if (!confirm(d.label + '\n\nNothing is overdue now, but this phone is still locked by the shop. Unlock it?\nاب کوئی قسط باقی نہیں، مگر فون لاک ہے۔ کیا کھول دیں؟')) continue;
+      try { await this.apiJson('/api/device/manage', { method: 'POST', body: { deviceId: d.id, action: 'auto' } }); } catch (e) { alert(e.message); }
+    }
   };
   closeReceipt = () => this.setState({ receiptOpen: false, receiptData: null });
 
@@ -2111,6 +2146,9 @@ export default class App extends React.Component {
       }
     }
     const months = schedule.length;
+    const imeis = v => String(v || '').split(/[^0-9]+/).filter(x => x.length >= 14);
+    const twin = this.activePlans().find(p => imeis(p.imei).some(i => imeis(np.imei).includes(i)));
+    if (twin && !confirm('This IMEI is already on ' + (twin.voucherNo || 'another plan') + ' (' + this._planCustomer(twin).name + ').\nSave anyway?\n\nیہ IMEI پہلے سے ایک اور پلان پر ہے۔ پھر بھی محفوظ کریں؟')) return;
     if (months > 24 && !confirm(months + ' installments — is this correct?\n' + months + ' اقساط — کیا یہ درست ہے؟')) return;
     const monthly = installAmt > 0 ? installAmt : (months > 0 ? Math.round(total2Pay / months) : 0);
     const voucherSeq = (this.state.plans.length + 1).toString().padStart(3, '0');
@@ -5823,7 +5861,7 @@ export default class App extends React.Component {
             ) : null,
           ),
         ),
-        h('button', { onClick: () => this.submitUdpiEntry(), style: { width: '100%', padding: '14px', borderRadius: 12, background: m.direction === 'lent' ? '#b91c1c' : '#3b82f6', color: 'white', fontSize: 15, fontWeight: 800 } }, m.editId ? 'Save Changes' : (m.direction === 'lent' ? '💸 Record Gave' : '📥 Record Got')),
+        h('button', { onClick: () => this.submitUdpiEntry(), disabled: this.state.udpiBusy, style: { width: '100%', padding: '14px', borderRadius: 12, background: m.direction === 'lent' ? '#b91c1c' : '#3b82f6', color: 'white', fontSize: 15, fontWeight: 800 } }, this.state.udpiBusy ? 'Saving photo…' : m.editId ? 'Save Changes' : (m.direction === 'lent' ? '💸 Record Gave' : '📥 Record Got')),
       ),
     );
   }
@@ -6213,7 +6251,7 @@ export default class App extends React.Component {
     });
     const dates = Object.keys(grouped).sort((a, b) => b.localeCompare(a));
     const today = this.todayStr();
-    const yesterday = (() => { const d = new Date(); d.setDate(d.getDate() - 1); return d.toISOString().slice(0, 10); })();
+    const yesterday = (() => { const d = new Date(); d.setDate(d.getDate() - 1); return this._localDateStr(d); })();
     const dateLabel = (d) => d === today ? 'Today / آج' : d === yesterday ? 'Yesterday / کل' : new Date(d + 'T00:00:00').toLocaleDateString('en', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
     const fBtn = (label, val) => h('button', { key: val, onClick: () => this.setState({ activityFilter: val }), style: { padding: '5px 10px', borderRadius: 6, fontSize: 10, fontWeight: 600, background: activityFilter === val ? '#1a2b1f' : 'transparent', color: activityFilter === val ? 'white' : '#7a7663', border: activityFilter === val ? 'none' : '1px solid #e5e2d6' } }, label);
 
@@ -7611,8 +7649,8 @@ export default class App extends React.Component {
     const gPlanCollected = allPaidSch.reduce((s, x) => s + (x.amountPaid || x.amount || 0), 0) + gPlanLedgerNet;
     const unassignedPlan = allPaidSch.filter(s => !s.accountId || !accIds.has(s.accountId)).reduce((s, x) => s + (x.amountPaid || x.amount || 0), 0);
     const allUdpiActive = this.activeUdpiEntries().filter(u => !u.returned);
-    const gLent = allUdpiActive.filter(u => u.direction === 'lent').reduce((s, u) => s + u.amount, 0);
-    const gBorrowed = allUdpiActive.filter(u => u.direction === 'borrowed').reduce((s, u) => s + u.amount, 0);
+    const gLent = allUdpiActive.filter(u => u.direction === 'lent').reduce((s, u) => s + u.amount - (u.returnedAmount || 0), 0);
+    const gBorrowed = allUdpiActive.filter(u => u.direction === 'borrowed').reduce((s, u) => s + u.amount - (u.returnedAmount || 0), 0);
 
     return h('div', { className: 'screen', style: { maxWidth: 720 } },
       h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 10 } },

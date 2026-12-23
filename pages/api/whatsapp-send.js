@@ -1,9 +1,9 @@
-import { requireMember } from '../../lib/serverAuth';
+import { requireModule } from '../../lib/staff';
 const wa = require('../../lib/whatsapp');
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
-  if (!(await requireMember(req, res))) return;
+  if (!(await requireModule(req, res, ['customers', 'plans', 'reminders', 'udharbook']))) return;
 
   const { phone, message } = req.body;
 
