@@ -2526,10 +2526,12 @@ export default class App extends React.Component {
   _loadLockedPlans = () => {
     this.apiJson('/api/device/for-plan').then(r => this.setState({ lockedPlans: r.planIds })).catch(() => {});
   };
+  // Nothing until the list has loaded, so a slow connection never calls a locked phone unsafe.
   _safeTag(pl) {
-    if (!(this.state.lockedPlans || []).includes(pl.id)) return null;
-    return this.h('span', { title: 'Phone has the lock app', style: { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '0 8px', borderRadius: 20, background: '#0f6b4b', color: '#ffffff' } },
-      icon('lock', 11), this.h('span', { className: 'ur', lang: 'ur', dir: 'rtl', style: { fontSize: 11, fontWeight: 700 } }, 'محفوظ'));
+    if (!this.state.lockedPlans) return null;
+    const safe = this.state.lockedPlans.includes(pl.id);
+    return this.h('span', { title: safe ? 'Phone has the lock app' : 'No lock app on this plan', style: { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '0 8px', borderRadius: 20, border: '1px solid ' + (safe ? '#0f6b4b' : '#d14b3f'), background: safe ? '#0f6b4b' : '#ffffff', color: safe ? '#ffffff' : '#a4362b' } },
+      safe ? icon('lock', 11) : null, this.h('span', { className: 'ur', lang: 'ur', dir: 'rtl', style: { fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap' } }, safe ? 'محفوظ' : 'غیر محفوظ'));
   }
 
   // Handover gate: a financed phone may only be marked handed over once its
