@@ -7,6 +7,7 @@ import { addMonths, dueDay } from '../lib/addMonths';
 import dynamic from 'next/dynamic';
 
 const panelLoading = () => <div style={{ padding: 30, color: '#7a7663' }}>Loading…</div>;
+const ClosingPanel = dynamic(() => import('../lib/ui/Closing'), { ssr: false, loading: panelLoading });
 const DevicesPanel = dynamic(() => import('./devices'), { ssr: false, loading: panelLoading });
 import { MODULE_KEYS, moduleOfRoute } from '../lib/modules';
 import { LoginCard, NewLoginFields, EditLoginFields, newLogin, ROLE_LABEL } from '../lib/ui/StaffLogin';
@@ -8386,7 +8387,7 @@ export default class App extends React.Component {
     const month = Object.values(byDay).map(r => { run += r.work - r.expenses; return { ...r, cash: r.work - r.expenses, running: run }; });
     const monthTotal = month.reduce((a, r) => ({ work: a.work + r.work, expenses: a.expenses + r.expenses, cash: a.cash + r.cash }), { work: 0, expenses: 0, cash: 0 });
     const { work, expenses } = byDay[date];
-    const lines = this._reportLines().map(l => ({ ...l, amount: l.accountId ? this.accountBalance(l.accountId) : (Number(l.amount) || 0) }));
+    const lines = this._reportBalances().map(l => ({ ...l, amount: l.amount || 0 }));
     return {
       shop: this._slipShop(), date, no: date.replace(/-/g, '').slice(2),
       lines, day: { work, expenses, cash: work - expenses }, month, monthTotal, kpis: k,
@@ -8394,6 +8395,30 @@ export default class App extends React.Component {
       time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
     };
   };
+
+  _reportBalances = () => this._reportLines().map(l => ({ ...l, amount: l.accountId ? this.accountBalance(l.accountId) : l.amount == null || l.amount === '' ? null : Number(l.amount) || 0 }));
+
+  renderClosing() {
+    const plans = this.activePlans();
+    const ledger = this.activeLedger().filter(l => !l.udpiRef && l.category !== 'Udhar' && l.category !== 'Udhar Return' && !this._isPlanLedgerEntry(l));
+    const closings = this.state.settings.closings || [];
+    const save = (rows) => this.setState({ settings: { ...this.state.settings, closings: rows } });
+    const days = [...plans.map(pl => this._planCreatedStr(pl)), ...ledger.map(l => l.date)].filter(Boolean).sort();
+    return (
+      <ClosingPanel
+        data={{ plans, ledger, customers: this.state.customers, udhar: this.activeUdpiEntries() }}
+        fn={{ created: pl => this._planCreatedStr(pl), profitDay: this._planProfitDay, profit: this._planProfit, cash: s => this._cashPaid(s) }}
+        lines={this._reportBalances()} closings={closings} firstDay={days[0]} today={this.todayStr()}
+        fmt={n => this.fmtPKR(n)} fmtDate={d => this.fmtDate(d)} by={(this.state.me && this.state.me.name) || this.state.settings.ownerName}
+        onSave={(c, done) => this.requirePin(() => { save([...(this.state.settings.closings || []).filter(x => x.key !== c.key), c]); done(); })}
+        onReopen={(c, label) => this.requirePin(() => {
+          if (!confirm('Open ' + label + ' again? Its saved closing will be deleted.\n\nکیا یہ بند حساب دوبارہ کھولنا ہے؟ محفوظ کاپی حذف ہو جائے گی۔')) return;
+          save((this.state.settings.closings || []).filter(x => x.key !== c.key));
+        })}
+        onPdf={(html, title) => this.openPdfSheet(html({ shop: this._slipShop(), generatedAt: this._slipStamp() }), { title })}
+      />
+    );
+  }
 
   renderDailyReport() {
     const h = this.h;
@@ -8906,6 +8931,7 @@ export default class App extends React.Component {
       ledger:     ['Ledger',     'لیجر',      'Income & expenses'],
       daybook:    ['Daily Book', 'روزنامچہ',  'Day-by-day cash register'],
       pnl:        ['Profit & Loss', 'نفع نقصان', 'Monthly P&L report'],
+      closing:    ['Closing', 'کلوزنگ', 'Monthly and yearly closing'],
       accounts:   ['Accounts',  'اکاؤنٹس',  'Payment accounts & balances'],
       udharbook:  ['Udhar Book', 'اُدھار بک', 'Lent & borrowed tracking'],
       settings:   ['Settings',  'ترتیبات',   'Business preferences'],
@@ -8933,6 +8959,7 @@ export default class App extends React.Component {
       { group: 'Money', key: 'ledger', label: 'Ledger' },
       { key: 'daybook', label: 'Daily Book' },
       { key: 'pnl', label: 'Profit & Loss' },
+      { key: 'closing', label: 'Closing' },
       { key: 'accounts', label: 'Accounts' },
       { key: 'udharbook', label: 'Udhar Book' },
       { group: 'Shop', key: 'devices', label: 'Device Lock' },
@@ -9205,6 +9232,7 @@ export default class App extends React.Component {
             {route === 'ledger'     && this.renderLedger()}
             {route === 'daybook'    && this.renderDayBook()}
             {route === 'pnl'        && this.renderPnL()}
+            {route === 'closing'    && this.renderClosing()}
             {route === 'accounts'   && this.renderAccounts()}
 
             {route === 'settings'   && this.renderSettings()}
