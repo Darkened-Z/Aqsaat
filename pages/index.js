@@ -235,7 +235,7 @@ export default class App extends React.Component {
     if (isDemoHost) {
       this._isDemo = true;
       const demo = this._generateDemoData();
-      this.setState({ ...demo, pinLocked: false, syncStatus: 'synced', route: 'dashboard' });
+      this.setState({ ...demo, lockedPlans: (demo.plans || []).filter((_, i) => i % 2 === 0).map(p => p.id), pinLocked: false, syncStatus: 'synced', route: 'dashboard' });
       return;
     }
 
@@ -304,6 +304,8 @@ export default class App extends React.Component {
 
   componentDidUpdate(_, prev) {
     if (typeof window === 'undefined' || this._isDemo) return;
+    const { route, authUser } = this.state;
+    if (authUser && ['plans', 'customer'].includes(route) && (route !== prev.route || !prev.authUser)) this._loadLockedPlans();
     const { customers, products, plans, settings, ledger, udpiEntries, invoices, staff } = this.state;
     if (!customers) return;
     // Never push until we have actually loaded the cloud once. A device that
@@ -2521,6 +2523,15 @@ export default class App extends React.Component {
     this.setState({ plans: this.state.plans.map(pl => pl.id !== planId ? pl : { ...pl, reportMonth: month || null }) });
   };
 
+  _loadLockedPlans = () => {
+    this.apiJson('/api/device/for-plan').then(r => this.setState({ lockedPlans: r.planIds })).catch(() => {});
+  };
+  _safeTag(pl) {
+    if (!(this.state.lockedPlans || []).includes(pl.id)) return null;
+    return this.h('span', { title: 'Phone has the lock app', style: { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '0 8px', borderRadius: 20, background: '#0f6b4b', color: '#ffffff' } },
+      icon('lock', 11), this.h('span', { className: 'ur', lang: 'ur', dir: 'rtl', style: { fontSize: 11, fontWeight: 700 } }, 'محفوظ'));
+  }
+
   // Handover gate: a financed phone may only be marked handed over once its
   // device-lock record exists and is provisioned, so none leaves un-enrolled.
   markHandover = async (planId) => {
@@ -3461,6 +3472,7 @@ export default class App extends React.Component {
               : isOverdue
                 ? h('span', { style: { fontSize: 10, fontWeight: 700, color: '#a4362b', background: '#fdecea', padding: '3px 8px', borderRadius: 20 } }, 'OVERDUE')
                 : h('span', { style: { fontSize: 10, fontWeight: 700, color: '#a26a10', background: '#fdf2d9', padding: '3px 8px', borderRadius: 20 } }, 'ACTIVE'),
+            this._safeTag(pl),
           ),
           h('div', { style: { fontSize: 12, color: '#7a7663', marginTop: 2 } }, [c ? c.name : '', pl.soldBy ? 'Sold by ' + pl.soldBy : '', 'Started ' + this.fmtDate(pl.startDate), pl.months + ' months' + (pl.interest != null && pl.interest !== '' ? ' @ ' + pl.interest + '% markup' : '')].filter(Boolean).join(' · ')),
           pl.voucherNo ? h('div', { className: 'mono', style: { fontSize: 11, color: '#7a7663', marginTop: 3, fontWeight: 600 } }, pl.voucherNo) : null,
@@ -3744,6 +3756,7 @@ export default class App extends React.Component {
               h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
                 h('span', { style: { fontWeight: 700, fontSize: 14.5 } }, c ? c.name : '—'),
                 h('span', { style: { fontSize: 10.5, fontWeight: 800, letterSpacing: '0.03em', padding: '2px 8px', borderRadius: 20, background: tag[1], color: tag[2] } }, tag[0].toUpperCase()),
+                this._safeTag(pl),
               ),
               h('div', { style: { fontSize: 12.5, color: '#7a7663', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, (p ? p.name : 'Product') + (pl.voucherNo ? ' · ' : ''), pl.voucherNo ? h('span', { className: 'mono', style: { fontSize: 11.5 } }, pl.voucherNo) : null),
               period !== 'all' && dateOf(pl) ? h('div', { style: { fontSize: 11.5, color: '#0f6b4b', fontWeight: 700, marginTop: 2 } }, (dateBy === 'start' ? 'Started ' : 'Made ') + (() => { const d = new Date(dateOf(pl) + 'T00:00:00'); return d.toLocaleDateString('en-PK', d.getFullYear() === new Date().getFullYear() ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' }); })()) : null,
