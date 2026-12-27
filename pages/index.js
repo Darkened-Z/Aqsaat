@@ -7,6 +7,7 @@ import { addMonths, dueDay } from '../lib/addMonths';
 import dynamic from 'next/dynamic';
 
 const panelLoading = () => <div style={{ padding: 30, color: '#7a7663' }}>Loading…</div>;
+import SafeTag, { isLockable } from '../lib/ui/SafeTag';
 const ClosingPanel = dynamic(() => import('../lib/ui/Closing'), { ssr: false, loading: panelLoading });
 const DevicesPanel = dynamic(() => import('./devices'), { ssr: false, loading: panelLoading });
 import { MODULE_KEYS, moduleOfRoute } from '../lib/modules';
@@ -306,7 +307,7 @@ export default class App extends React.Component {
   componentDidUpdate(_, prev) {
     if (typeof window === 'undefined' || this._isDemo) return;
     const { route, authUser } = this.state;
-    if (authUser && ['plans', 'customer'].includes(route) && (route !== prev.route || !prev.authUser)) this._loadLockedPlans();
+    if (authUser && ['dashboard', 'plans', 'customers', 'customer', 'reminders', 'insights', 'ledger'].includes(route) && (route !== prev.route || !prev.authUser)) this._loadLockedPlans();
     const { customers, products, plans, settings, ledger, udpiEntries, invoices, staff } = this.state;
     if (!customers) return;
     // Never push until we have actually loaded the cloud once. A device that
@@ -2529,11 +2530,16 @@ export default class App extends React.Component {
   };
   // Nothing until the list has loaded, so a slow connection never calls a locked phone unsafe.
   _safeTag(pl) {
-    if (!this.state.lockedPlans || !['Mobile', 'Tablet'].includes(this._planProduct(pl).category)) return null;
-    const safe = this.state.lockedPlans.includes(pl.id);
-    return this.h('span', { title: safe ? 'Phone has the lock app' : 'No lock app on this plan', style: { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '0 8px', borderRadius: 20, border: '1px solid ' + (safe ? '#0f6b4b' : '#d14b3f'), background: safe ? '#0f6b4b' : '#ffffff', color: safe ? '#ffffff' : '#a4362b' } },
-      safe ? icon('lock', 11) : null, this.h('span', { className: 'ur', lang: 'ur', dir: 'rtl', style: { fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap' } }, safe ? 'محفوظ' : 'غیر محفوظ'));
+    if (!this.state.lockedPlans || !isLockable(this._planProduct(pl))) return null;
+    return this.h(SafeTag, { safe: this.state.lockedPlans.includes(pl.id) });
   }
+  // One running phone without the lock is enough to call the customer unsafe.
+  _customerSafeTag(plans) {
+    const phones = plans.filter(pl => pl.status !== 'completed' && isLockable(this._planProduct(pl)));
+    if (!this.state.lockedPlans || !phones.length) return null;
+    return this.h(SafeTag, { safe: phones.every(pl => this.state.lockedPlans.includes(pl.id)) });
+  }
+  _tagLine = (tag) => tag ? this.h('div', { style: { marginTop: 3, display: 'flex' } }, tag) : null;
 
   // Handover gate: a financed phone may only be marked handed over once its
   // device-lock record exists and is provisioned, so none leaves un-enrolled.
@@ -2884,6 +2890,7 @@ export default class App extends React.Component {
               h('div', { style: { flex: 1, minWidth: 0 } },
                 h('div', { style: { fontWeight: 700, fontSize: 13, color: '#16211c' } }, c ? c.name : '—'),
                 h('div', { style: { fontSize: 11, color: '#5a6a5f' } }, (p ? p.name : '') + ' · Installment #' + (r.s.n || r.s.month)),
+                this._tagLine(this._safeTag(r.pl || r)),
                 h('div', { style: { fontSize: 10, color: '#0f6b4b', fontWeight: 600, marginTop: 2 } }, 'Due Today / آج واجب الادا'),
               ),
               h('div', { style: { textAlign: 'right', flexShrink: 0 } },
@@ -2927,6 +2934,7 @@ export default class App extends React.Component {
               h('div', { style: { flex: 1, minWidth: 0 } },
                 h('div', { style: { fontWeight: 700, fontSize: 13, color: '#16211c' } }, c ? c.name : '—'),
                 h('div', { style: { fontSize: 11, color: '#5a6a5f' } }, (p ? p.name : '') + ' · Installment #' + (r.s.n || r.s.month)),
+                this._tagLine(this._safeTag(r.pl || r)),
                 h('div', { style: { fontSize: 10, color: '#a26a10', fontWeight: 600, marginTop: 2 } }, '📅 ' + dLabel + ' (' + (r.s.dueDate || '') + ')'),
               ),
               h('div', { style: { textAlign: 'right', flexShrink: 0 } },
@@ -2966,6 +2974,7 @@ export default class App extends React.Component {
               h('div', { style: { flex: 1, minWidth: 0 } },
                 h('div', { style: { fontWeight: 700, fontSize: 13, color: '#16211c' } }, c ? c.name : '—'),
                 h('div', { style: { fontSize: 11, color: '#5a6a5f' } }, (p ? p.name : '') + ' · Installment #' + (r.s.n || r.s.month)),
+                this._tagLine(this._safeTag(r.pl || r)),
                 h('div', { style: { display: 'flex', gap: 6, alignItems: 'center', marginTop: 3, flexWrap: 'wrap' } },
                   h('span', { style: { fontSize: 10, color: '#a4362b', fontWeight: 700, background: '#fee2e2', padding: '1px 6px', borderRadius: 4 } }, Math.abs(r.diff) + ' days late'),
                   h('span', { style: { fontSize: 10, color: '#7a7663' } }, 'Due: ' + (r.s.dueDate || '')),
@@ -3012,6 +3021,7 @@ export default class App extends React.Component {
               h('div', { style: { flex: 1, minWidth: 0 } },
                 h('div', { style: { fontWeight: 700, fontSize: 13, color: '#16211c' } }, c ? c.name : '—'),
                 h('div', { style: { fontSize: 11, color: '#5a6a5f' } }, p ? p.name : ''),
+                this._tagLine(this._safeTag(r.pl || r)),
                 h('div', { style: { height: 5, borderRadius: 3, background: '#e6eae5', marginTop: 4, overflow: 'hidden' } },
                   h('div', { style: { height: '100%', borderRadius: 3, background: '#0f6b4b', width: pct + '%' } }),
                 ),
@@ -3132,9 +3142,10 @@ export default class App extends React.Component {
       body,
     );
     const empty = (text) => h('div', { style: { padding: '22px 18px', color: '#7a7663', fontSize: 13, display: 'flex', alignItems: 'center', gap: 8 } }, icon('check', 16, { style: { color: '#0f6b4b' } }), text);
-    const nameCol = (title, sub, subColor) => h('div', { style: { flex: 1, minWidth: 0 } },
+    const nameCol = (title, sub, subColor, pl) => h('div', { style: { flex: 1, minWidth: 0 } },
       h('div', { style: { fontWeight: 700, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, title),
       h('div', { style: { fontSize: 12, color: subColor || '#7a7663', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: subColor ? 600 : 400 } }, sub),
+      pl ? this._tagLine(this._safeTag(pl)) : null,
     );
     const scroll = (rows, max) => h('div', { style: { maxHeight: max || 'none', overflowY: max ? 'auto' : 'visible' } }, rows);
 
@@ -3278,7 +3289,7 @@ export default class App extends React.Component {
           dueTodayList.length === 0 ? empty('No collections due today.')
             : scroll(dueTodayList.map((row, i) => h('div', { key: i, className: 'list-row' },
               avatar(row.c),
-              nameCol(row.c ? row.c.name : '—', (row.p ? row.p.name : '') + ' · #' + row.s.n + ' of ' + row.pl.months),
+              nameCol(row.c ? row.c.name : '—', (row.p ? row.p.name : '') + ' · #' + row.s.n + ' of ' + row.pl.months, null, row.pl),
               h('span', { className: 'hide-sm', style: { fontSize: 11.5, fontWeight: 700, padding: '4px 10px', borderRadius: 20, background: '#fdf2d9', color: '#7a5100', flexShrink: 0 } }, 'Due today'),
               h('div', { className: 'mono', style: { fontWeight: 700, fontSize: 14, flexShrink: 0, minWidth: 74, textAlign: 'right' } }, this.fmtPKR(row.s.amount)),
               row.c && row.c.phone ? waBtn(this.waPlanLink(row.c, row.p, row.pl, row.s)) : null,
@@ -3289,7 +3300,7 @@ export default class App extends React.Component {
           overdueList.length === 0 ? empty('All caught up.')
             : scroll(overdueList.map((row, i) => h('div', { key: i, className: 'list-row' },
               avatar(row.c, 'red'),
-              nameCol(row.c ? row.c.name : '—', Math.abs(row.diff) + ' days late · ' + (row.p ? row.p.name : ''), '#a4362b'),
+              nameCol(row.c ? row.c.name : '—', Math.abs(row.diff) + ' days late · ' + (row.p ? row.p.name : ''), '#a4362b', row.pl),
               h('div', { className: 'mono', style: { fontWeight: 700, fontSize: 13.5, color: '#a4362b', flexShrink: 0 } }, this.fmtPKR(row.s.amount)),
               row.c && row.c.phone ? waBtn(this.waPlanLink(row.c, row.p, row.pl, row.s)) : null,
               h('button', { 'aria-label': 'Collect from ' + (row.c ? row.c.name : ''), title: 'Collect', onClick: () => this.openPayment(row.pl.id, row.s.n), style: { width: 36, height: 36, borderRadius: 10, background: '#fdecea', color: '#a4362b', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } }, icon('cash', 17)),
@@ -3305,7 +3316,7 @@ export default class App extends React.Component {
                 h('div', { style: { fontSize: 14, fontWeight: 800, color: '#a26a10', lineHeight: 1 } }, new Date(row.s.dueDate).getDate()),
                 h('div', { style: { fontSize: 9, color: '#a26a10', textTransform: 'uppercase', fontWeight: 700 } }, new Date(row.s.dueDate).toLocaleDateString('en', { month: 'short' })),
               ),
-              nameCol(row.c ? row.c.name : '—', (row.diff === 1 ? 'Tomorrow' : 'In ' + row.diff + ' days') + ' · ' + (row.p ? row.p.name : '')),
+              nameCol(row.c ? row.c.name : '—', (row.diff === 1 ? 'Tomorrow' : 'In ' + row.diff + ' days') + ' · ' + (row.p ? row.p.name : ''), null, row.pl),
               h('div', { className: 'mono', style: { fontWeight: 700, fontSize: 13.5, flexShrink: 0 } }, this.fmtPKR(row.s.amount)),
               row.c && row.c.phone ? waBtn(this.waPlanLink(row.c, row.p, row.pl, row.s)) : null,
             )), 380),
@@ -3365,6 +3376,7 @@ export default class App extends React.Component {
                 h('div', { style: { flex: 1, minWidth: 0 } },
                   h('div', { style: { fontWeight: 700, fontSize: 15 } }, c.name),
                   h('div', { className: 'ur', style: { fontSize: 12, color: '#7a7663', marginTop: -2 } }, c.nameUr),
+                  this._tagLine(this._customerSafeTag(st.plans)),
                 ),
                 st.overdue > 0 ? h('div', { style: { background: '#fdecea', color: '#a4362b', fontSize: 10, fontWeight: 700, padding: '3px 8px', borderRadius: 20 } }, 'OVERDUE') : null,
               ),
@@ -3405,6 +3417,7 @@ export default class App extends React.Component {
           h('div', { style: { flex: 1, minWidth: 200 } },
             h('div', { style: { fontSize: 24, fontWeight: 800, letterSpacing: '-0.01em' } }, c.name),
             h('div', { className: 'ur', style: { fontSize: 16, color: '#7a7663' } }, c.nameUr),
+            this._tagLine(this._customerSafeTag(st.plans)),
             h('div', { style: { display: 'flex', gap: 16, marginTop: 8, flexWrap: 'wrap', fontSize: 13, color: '#5a6a5f' } },
               c.phone ? h('span', {}, '📞 ' + c.phone) : null,
               c.cnic ? h('span', {}, '🆔 ' + c.cnic) : null,
@@ -4330,16 +4343,16 @@ export default class App extends React.Component {
   // Locked vs not, on Insights and the dashboard.
   renderLockCompare() {
     const h = this.h;
-    const plans = this.activePlans();
+    if (!this.state.lockedPlans) return null;
+    const plans = this.activePlans().filter(pl => isLockable(this._planProduct(pl)));
     const fmt = n => this.fmtPKR(Math.round(n));
     const pct = (a, b) => (b > 0 ? Math.round(a / b * 100) : 0);
     const th = { textAlign: 'left', fontSize: 11, fontWeight: 700, color: '#7a7663', textTransform: 'uppercase', letterSpacing: '0.05em', padding: '8px 10px', borderBottom: '1px solid #ece8dc', whiteSpace: 'nowrap' };
     const td = { padding: '10px', borderBottom: '1px solid #f2eee2', fontSize: 13, verticalAlign: 'middle' };
     const num = { ...td, textAlign: 'right', fontFamily: "'JetBrains Mono', monospace", whiteSpace: 'nowrap' };
-    // Locked vs not: a plan is handed over only once its phone is enrolled in Device Lock.
     const lockCmp = [{ label: 'With lock', plans: 0, paid: 0, onTime: 0, behind: 0, overdue: 0, atRisk: 0 }, { label: 'Without lock', plans: 0, paid: 0, onTime: 0, behind: 0, overdue: 0, atRisk: 0 }];
     plans.forEach(pl => {
-      const g = lockCmp[pl.handedOver ? 0 : 1];
+      const g = lockCmp[this.state.lockedPlans.includes(pl.id) ? 0 : 1];
       const grace = (pl.lateFee && pl.lateFee.graceDays) || 0;
       let behind = false;
       g.plans++;
@@ -4356,9 +4369,9 @@ export default class App extends React.Component {
     return this.card([
         this.sectionHeader('Lock vs no lock', 'لاک بمقابلہ بغیر لاک', h('button', { onClick: () => this.go('devices'), style: { color: '#0f6b4b', fontWeight: 600, fontSize: 12 } }, 'Device Lock →')),
         h('div', { style: { overflowX: 'auto' } },
-          h('table', { style: { width: '100%', borderCollapse: 'collapse', minWidth: 420 } },
+          h('table', { style: { width: '100%', borderCollapse: 'collapse' } },
             h('thead', null, h('tr', null,
-              h('th', { style: th }, ''), ...lockCmp.map(g => h('th', { key: g.label, style: { ...th, textAlign: 'right' } }, (g === lockCmp[0] ? '🔒 ' : '🔓 ') + g.label)))),
+              h('th', { style: th }, ''), ...lockCmp.map(g => h('th', { key: g.label, style: { ...th, textAlign: 'right' } }, h(SafeTag, { safe: g === lockCmp[0] }))))),
             h('tbody', null,
               ...[
                 ['Plans', g => g.plans, null],
@@ -4377,7 +4390,7 @@ export default class App extends React.Component {
         h('div', { style: { fontSize: 11, color: '#7a7663', marginTop: 10 } },
           lockCmp[0].plans < 10
             ? 'Only ' + lockCmp[0].plans + ' plan' + (lockCmp[0].plans === 1 ? ' has' : 's have') + ' a lock so far, so this comparison firms up as more phones are locked at sale.'
-            : 'Locked = the phone was enrolled in Device Lock at handover. Green = the better side.'),
+            : 'Phones and tablets only. محفوظ = the lock app is on the phone. Green = the better side.'),
       ]);
   }
 
@@ -4495,7 +4508,8 @@ export default class App extends React.Component {
               h('tbody', null, ...risky.map(r => h('tr', { key: r.id, className: 'row-link', onClick: () => this.go('customer', { id: r.id }), style: { cursor: 'pointer' } },
                 h('td', { style: td },
                   h('div', { style: { fontWeight: 600 } }, r.cust.name),
-                  h('div', { style: { fontSize: 11, color: '#7a7663' } }, r.overdueCount + ' unpaid · ' + r.late + '/' + r.paid + ' paid late')),
+                  h('div', { style: { fontSize: 11, color: '#7a7663' } }, r.overdueCount + ' unpaid · ' + r.late + '/' + r.paid + ' paid late'),
+                  this._tagLine(this._customerSafeTag(plans.filter(pl => pl.customerId === r.id)))),
                 h('td', { style: { ...num, color: '#a4362b', fontWeight: 700 } }, fmt(r.overdueAmt)),
                 h('td', { style: num }, r.maxLate + 'd'),
                 h('td', { style: { ...td, textAlign: 'right' } },
@@ -4581,6 +4595,7 @@ export default class App extends React.Component {
           h('div', { style: { flex: 1, minWidth: 200 } },
             h('div', { style: { fontWeight: 700, fontSize: 15 } }, r.c.name + ' — ', h('span', { className: 'ur', style: { fontWeight: 400, fontSize: 13, color: '#7a7663' } }, r.c.nameUr)),
             h('div', { style: { fontSize: 12, color: '#a4362b', fontWeight: 500 } }, Math.abs(r.diff) + ' days late · ' + r.p.name + ' · ' + this.fmtPKR(r.s.amount)),
+            this._tagLine(this._safeTag(r.pl)),
           ),
           h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
             r.c.phone && h('a', { href: this.waLink(r.c.phone, r.c.name, r.s.amount, r.s.dueDate), target: '_blank', rel: 'noopener', style: { background: '#25D366', color: 'white', padding: '8px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' } }, '💬 Manual'),
@@ -5424,6 +5439,7 @@ export default class App extends React.Component {
             h('div', { style: { flex: 1, minWidth: 0 } },
               h('div', { style: { fontWeight: 700, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, c ? c.name : 'Unknown'),
               h('div', { style: { fontSize: 11, color: '#7a7663', marginTop: 2 } }, (p ? p.name : '') + ' · ' + this.fmtPKR(collected) + ' collected'),
+              this._tagLine(this._safeTag(pl)),
               h('div', { style: { height: 4, background: '#f2eee2', borderRadius: 2, marginTop: 4 } },
                 h('div', { style: { height: '100%', width: pct + '%', borderRadius: 2, background: '#0f6b4b', transition: 'width .3s' } }),
               ),
@@ -8115,6 +8131,7 @@ export default class App extends React.Component {
           h('div', { style: { flex: 1 } },
             h('div', { style: { fontSize: 17, fontWeight: 700 } }, c.name),
             h('div', { style: { fontSize: 12, color: '#7a7663' } }, p.emoji + ' ' + p.name + ' · Installment ' + s.n + '/' + pl.months),
+            this._tagLine(this._safeTag(pl)),
           ),
         ),
         h('div', { style: { background: '#fdfcf8', border: '1px solid #ece8dc', borderRadius: 14, padding: 20, textAlign: 'center', marginBottom: 20 } },
@@ -8653,6 +8670,7 @@ export default class App extends React.Component {
               h('div', { style: { fontWeight: 700, fontSize: 14 } }, p ? p.name : '—'),
               h('div', { style: { fontSize: 12, color: '#7a7663' } }, c ? c.name : '—'),
               pl.voucherNo ? h('div', { className: 'mono', style: { fontSize: 11, color: '#7a7663', fontWeight: 600 } }, pl.voucherNo) : null,
+              this._tagLine(this._safeTag(pl)),
             ),
           ),
         ),

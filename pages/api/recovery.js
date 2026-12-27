@@ -11,7 +11,7 @@ export default async function handler(req, res) {
 
   if (req.method === 'GET') {
     const { data: shop } = await supabaseAdmin.from('shops').select('data').eq('id', SHOP_ID).single();
-    const { data: devices } = await supabaseAdmin.from('devices').select('plan_id, status, last_lat, last_lng, last_loc_at').eq('shop_id', SHOP_ID);
+    const { data: devices } = await supabaseAdmin.from('devices').select('plan_id, status, claimed, last_lat, last_lng, last_loc_at').eq('shop_id', SHOP_ID);
     const d = (shop && shop.data) || {};
     const today = pkToday();
     const mine = [];

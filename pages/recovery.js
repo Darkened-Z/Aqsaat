@@ -1,5 +1,6 @@
 import React from 'react';
 import AuthGate, { C } from '../lib/ui/AuthGate';
+import SafeTag from '../lib/ui/SafeTag';
 
 const fmt = n => 'Rs ' + Math.round(n || 0).toLocaleString('en-PK');
 const waNum = p => { let d = String(p || '').replace(/\D/g, ''); if (d.startsWith('0')) d = '92' + d.slice(1); return d; };
@@ -94,7 +95,7 @@ export class Recovery extends React.Component {
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
               <div><b>{r.customer.name}</b> <span style={{ fontSize: 12, color: C.mut }}>{r.voucher}</span>
                 <div style={{ fontSize: 13, color: C.mut }}>📍 {[r.customer.address, r.customer.area].filter(Boolean).join(', ') || '—'}</div>
-                <div style={{ fontSize: 12, color: C.mut }}>{r.product}</div></div>
+                <div style={{ fontSize: 12, color: C.mut }}>{r.product}</div>{r.safe == null ? null : <div style={{ marginTop: 3, display: 'flex' }}><SafeTag safe={r.safe} /></div>}</div>
               <div style={{ textAlign: 'right' }}><div style={{ fontWeight: 800, color: r.daysLate > 30 ? C.red : C.amber }}>{fmt(r.overdueAmount)}</div><div style={{ fontSize: 12, color: C.mut }}>{r.overdue.length} inst · {r.daysLate}d late</div></div>
             </div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
