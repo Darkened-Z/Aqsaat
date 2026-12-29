@@ -29,6 +29,8 @@ export default async function handler(req, res) {
     const { action } = req.body;
 
     if (action === 'connect') {
+      // WhatsApp Web needs a browser that stays open, which Vercel cannot run.
+      if (process.env.VERCEL) return res.status(501).json({ error: 'WhatsApp sending is not set up on the live site yet. Use the manual WhatsApp buttons.' });
       wa.getClient();
       return res.json({ ok: true, message: 'Connecting... refresh for QR code' });
     }

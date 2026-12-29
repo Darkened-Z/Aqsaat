@@ -5,6 +5,7 @@ import { diffShop } from '../lib/auditDiff';
 import { mergeSettings, sameSettings } from '../lib/mergeSettings';
 import { addMonths, dueDay } from '../lib/addMonths';
 import dynamic from 'next/dynamic';
+import { pkDate, shopNameOf, reminderText, udharText } from '../lib/waAutomation';
 
 const panelLoading = () => <div style={{ padding: 30, color: '#7a7663' }}>Loading…</div>;
 import SafeTag, { isLockable } from '../lib/ui/SafeTag';
@@ -1617,11 +1618,14 @@ export default class App extends React.Component {
   copyStatement = (personName) => {
     this.openStatementModal(personName);
   };
+  // Money given minus money taken, after part returns.
+  _udharNet = (personName) => this.activeUdpiEntries()
+    .filter(u => !u.returned && u.person.trim().toLowerCase() === personName.trim().toLowerCase())
+    .reduce((t, u) => t + (u.direction === 'lent' ? 1 : -1) * (u.amount - (u.returnedAmount || 0)), 0);
+  _udharReminder = (personName) => udharText({ shopName: shopNameOf(this.state.settings), name: personName, balance: this._udharNet(personName) });
   remindViaWhatsApp = (personName) => {
-    const entries = this.activeUdpiEntries().filter(u => u.person.trim().toLowerCase() === personName.toLowerCase() && u.direction === 'lent' && !u.returned);
-    if (entries.length === 0) { alert('No pending amounts for ' + personName); return; }
-    const total = entries.reduce((s, u) => s + (u.amount - (u.returnedAmount || 0)), 0);
-    const text = 'Assalam-o-Alaikum ' + personName + ',\n\nYaddhani / Reminder:\nAap per ' + this.fmtPKR(total) + ' baqaya hain.\n\n' + entries.map(u => '• ' + (u.note || 'Amount') + ': ' + this.fmtPKR(u.amount - (u.returnedAmount || 0)) + (u.dueDate ? ' (due: ' + u.dueDate + ')' : '')).join('\n') + '\n\nBara-e-karam jaldi ada karen.\nShukriya! 🙏';
+    if (!this._udharNet(personName)) { alert('No pending amounts for ' + personName); return; }
+    const text = this._udharReminder(personName);
     const phone = this._getUdharPersonPhone(personName);
     const waNum = this._waPhone(phone);
     window.open(waNum ? 'https://wa.me/' + waNum + '?text=' + encodeURIComponent(text) : 'https://wa.me/?text=' + encodeURIComponent(text), '_blank');
@@ -1671,14 +1675,10 @@ export default class App extends React.Component {
     this.setState({ udharAutoSending: false });
   };
   sendSingleReminder = async (personName) => {
-    const entries = this.activeUdpiEntries().filter(u => u.person.trim().toLowerCase() === personName.toLowerCase() && u.direction === 'lent' && !u.returned);
-    if (entries.length === 0) { alert('No pending amounts'); return; }
+    if (this._udharNet(personName) <= 0) { alert('Nothing to collect from ' + personName); return; }
     const phone = this._getUdharPersonPhone(personName);
     if (!phone) { alert('No phone number for ' + personName + '. Add it in customer details or udhar notes.'); return; }
-    const total = entries.reduce((s, u) => s + (u.amount - (u.returnedAmount || 0)), 0);
-    const message = 'Assalam-o-Alaikum ' + personName + ',\n\nYaddhani / Reminder:\nAap per ' + this.fmtPKR(total) + ' baqaya hain.\n\n' +
-      entries.slice(0, 5).map(u => '• ' + (u.note || 'Amount') + ': ' + this.fmtPKR(u.amount - (u.returnedAmount || 0)) + (u.dueDate ? ' (due: ' + u.dueDate + ')' : '')).join('\n') +
-      '\n\nBara-e-karam jaldi ada karen.\nShukriya! 🙏';
+    const message = this._udharReminder(personName);
     this.setState({ udharAutoSending: true });
     const result = await this.sendWhatsAppAPI(phone, message);
     this.setState({ udharAutoSending: false });
@@ -1713,7 +1713,8 @@ export default class App extends React.Component {
   };
   connectWhatsApp = async () => {
     try {
-      await this.apiFetch('/api/whatsapp-status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'connect' }) });
+      const resp = await this.apiFetch('/api/whatsapp-status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'connect' }) });
+      if (!resp.ok) { alert((await resp.json()).error); return; }
       this.setState({ waModal: true });
       this.startWAPolling();
     } catch (err) { alert('Failed to start WhatsApp: ' + err.message); }
@@ -2224,31 +2225,13 @@ export default class App extends React.Component {
     });
   };
 
-  waLink = (phone, name, amount, dueDate) => {
-    const num = this._waPhone(phone);
-    const msg = `Assalam-o-Alaikum ${name}! Aapki qist ${this.fmtPKR(amount)} ki due date ${this.fmtDate(dueDate)} hai. Meherbani farma kar waqt par ada kar dain. Shukriya — ${this.state.settings.businessName || 'Aqsat'}`;
-    return `https://wa.me/${num}?text=${encodeURIComponent(msg)}`;
-  };
+  _installmentReminder = (c, p, pl, s) => reminderText({ shopName: shopNameOf(this.state.settings), customer: c, product: p, plan: pl, s, today: pkDate(Date.now()) });
 
-  waPlanLink = (c, p, pl, next) => {
-    const biz = this.state.settings.businessName || 'Aqsat';
-    const num = this._waPhone(c && c.phone);
-    const today = new Date();
-    const due = new Date(next.dueDate);
-    const daysLeft = Math.round((due - today) / 86400000);
-    const urgency = daysLeft < 0 ? `(${Math.abs(daysLeft)} دن تاخیر ہو چکی ہے)` : daysLeft === 0 ? '(آج آخری دن ہے)' : `(${daysLeft} دن باقی ہیں)`;
-    const msg = `السلام وعلیکم ${c ? c.name : ''}! 🙏\n\n${biz} کی طرف سے یاد دہانی:\n\n📦 ${p ? p.name : 'پروڈکٹ'}\n💳 قسط نمبر: ${next.n} / ${pl.months}\n💰 رقم: ${this.fmtPKR(next.amount)}\n📅 تاریخ: ${this.fmtDate(next.dueDate)} ${urgency}\n🔖 وچر: ${pl.voucherNo || '—'}\n\nبراہ کرم بروقت ادائیگی کریں۔\nشکریہ 🙏`;
-    return `https://wa.me/${num}?text=${encodeURIComponent(msg)}`;
-  };
+  waPlanLink = (c, p, pl, next) => `https://wa.me/${this._waPhone(c && c.phone)}?text=${encodeURIComponent(this._installmentReminder(c, p, pl, next))}`;
 
   sendInstallmentReminder = async (customer, plan, product, installment) => {
     if (!customer.phone) { alert('No phone number for ' + customer.name); return; }
-    const biz = this.state.settings.businessName || 'Aqsat';
-    const today = new Date();
-    const due = new Date(installment.dueDate);
-    const daysLeft = Math.round((due - today) / 86400000);
-    const urgency = daysLeft < 0 ? '(' + Math.abs(daysLeft) + ' دن تاخیر ہو چکی ہے)' : daysLeft === 0 ? '(آج آخری دن ہے)' : '(' + daysLeft + ' دن باقی ہیں)';
-    const msg = 'السلام وعلیکم ' + customer.name + '! 🙏\n\n' + biz + ' کی طرف سے یاد دہانی:\n\n📦 ' + (product ? product.name : 'پروڈکٹ') + '\n💳 قسط نمبر: ' + installment.n + ' / ' + plan.months + '\n💰 رقم: ' + this.fmtPKR(installment.amount) + '\n📅 تاریخ: ' + this.fmtDate(installment.dueDate) + ' ' + urgency + '\n🔖 وچر: ' + (plan.voucherNo || '—') + '\n\nبراہ کرم بروقت ادائیگی کریں۔\nشکریہ 🙏';
+    const msg = this._installmentReminder(customer, product, plan, installment);
     const result = await this.sendWhatsAppAPI(customer.phone, msg);
     if (result.ok) alert('✓ Reminder sent to ' + customer.name + '!');
     else if (result.error) {
@@ -2262,14 +2245,16 @@ export default class App extends React.Component {
       const c = this.state.customers.find(x => x.id === pl.customerId);
       const p = this._planProduct(pl);
       if (!c || !c.phone) return;
-      pl.schedule.forEach(s => { const diff = this.dayDiff(s.dueDate); if (!s.paid && diff < 0) overdueList.push({ pl, s, c, p, diff }); });
+      // One message per plan: the latest late installment, with the older ones counted in it.
+      const s = pl.schedule.filter(x => !x.paid && this.dayDiff(x.dueDate) < 0).sort((a, b) => a.dueDate.localeCompare(b.dueDate)).pop();
+      if (s) overdueList.push({ pl, s, c, p });
     });
     if (overdueList.length === 0) { alert('No overdue installments with phone numbers.'); return; }
-    if (!confirm('Send WhatsApp reminders to ' + overdueList.length + ' overdue installments?\n\n' + overdueList.length + ' واجب المعیاد اقساط کو واٹس ایپ ریمائنڈر بھیجیں؟')) return;
+    if (!confirm('Send WhatsApp reminders to ' + overdueList.length + ' customers with late installments?\n\n' + overdueList.length + ' گاہکوں کو قسط کی یاد دہانی بھیجیں؟')) return;
     this.setState({ installmentAutoSending: true });
     let sent = 0, failed = 0;
     for (const r of overdueList) {
-      const result = await this.sendWhatsAppAPI(r.c.phone, 'السلام وعلیکم ' + r.c.name + '! 🙏\n\n' + (this.state.settings.businessName || 'Aqsat') + ' کی طرف سے یاد دہانی:\n\n📦 ' + (r.p ? r.p.name : 'پروڈکٹ') + '\n💳 قسط نمبر: ' + r.s.n + ' / ' + r.pl.months + '\n💰 رقم: ' + this.fmtPKR(r.s.amount) + '\n📅 تاریخ: ' + this.fmtDate(r.s.dueDate) + ' (' + Math.abs(r.diff) + ' دن تاخیر)\n\nبراہ کرم بروقت ادائیگی کریں۔\nشکریہ 🙏');
+      const result = await this.sendWhatsAppAPI(r.c.phone, this._installmentReminder(r.c, r.p, r.pl, r.s));
       if (result.ok) sent++; else failed++;
       if (overdueList.indexOf(r) < overdueList.length - 1) await new Promise(res => setTimeout(res, 2000));
     }
@@ -3434,7 +3419,7 @@ export default class App extends React.Component {
               moreOpen ? h('div', { onClick: closeMore, style: { position: 'fixed', inset: 0, zIndex: 40 } }) : null,
               moreOpen ? h('div', { style: { position: 'absolute', right: 0, top: '100%', marginTop: 6, zIndex: 41, background: '#ffffff', border: '1px solid #ece8dc', borderRadius: 12, padding: 6, minWidth: 210, boxShadow: '0 8px 24px rgba(26,43,31,.12)' } },
                 menuItem('✎ Edit customer', () => this.openEditCustomer(c.id)),
-                nextInst && c.phone ? menuItem('💬 WhatsApp (type it myself)', () => window.open(this.waLink(c.phone, c.name, nextInst.amount, nextInst.dueDate), '_blank', 'noopener')) : null,
+                nextInst && c.phone ? menuItem('💬 WhatsApp (type it myself)', () => window.open(this.waPlanLink(c, this._planProduct(nextPair.pl), nextPair.pl, nextInst), '_blank', 'noopener')) : null,
                 c.phone ? menuItem('📞 Call', () => { window.location.href = 'tel:' + c.phone; }) : null,
                 h('div', { style: { height: 1, background: '#f2eee2', margin: '4px 6px' } }),
                 menuItem('🗑 Delete customer', () => this.deleteCustomer(c.id), true),
@@ -4598,7 +4583,7 @@ export default class App extends React.Component {
             this._tagLine(this._safeTag(r.pl)),
           ),
           h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
-            r.c.phone && h('a', { href: this.waLink(r.c.phone, r.c.name, r.s.amount, r.s.dueDate), target: '_blank', rel: 'noopener', style: { background: '#25D366', color: 'white', padding: '8px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' } }, '💬 Manual'),
+            r.c.phone && h('a', { href: this.waPlanLink(r.c, r.p, r.pl, r.s), target: '_blank', rel: 'noopener', style: { background: '#25D366', color: 'white', padding: '8px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' } }, '💬 Manual'),
             h('button', { onClick: () => this.sendInstallmentReminder(r.c, r.pl, r.p, r.s), disabled: this.state.installmentAutoSending, style: { background: this.state.installmentAutoSending ? '#94a3b8' : '#0f6b4b', color: 'white', padding: '8px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600 } }, '🤖 Auto'),
             r.c.phone ? h('a', { href: 'tel:' + r.c.phone, style: { background: '#f4f1e6', color: '#3a4a3f', padding: '8px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' } }, '📞 Call') : null,
             h('button', { onClick: () => this.openPayment(r.pl.id, r.s.n), style: { background: '#0f6b4b', color: 'white', padding: '8px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600 } }, 'Collect'),
@@ -6755,8 +6740,8 @@ export default class App extends React.Component {
 
     let lent = 0, borrowed = 0, totalEntries = entries.length;
     entries.forEach(u => {
-      if (u.direction === 'lent' && !u.returned) lent += u.amount;
-      else if (u.direction === 'borrowed' && !u.returned) borrowed += u.amount;
+      if (u.direction === 'lent' && !u.returned) lent += u.amount - (u.returnedAmount || 0);
+      else if (u.direction === 'borrowed' && !u.returned) borrowed += u.amount - (u.returnedAmount || 0);
     });
     const balance = lent - borrowed;
     const isReceivable = balance > 0;
@@ -6766,13 +6751,7 @@ export default class App extends React.Component {
       return c ? c.phone : null;
     })();
 
-    const waMsg = encodeURIComponent(
-      'السلام وعلیکم ' + personName + '! 🙏\n\n' +
-      (this.state.settings.shopName || 'Shop') + ' کی طرف سے یاد دہانی:\n\n' +
-      '💰 بقایا رقم: ' + this.fmtPKR(Math.abs(balance)) + '\n' +
-      (isReceivable ? '📌 آپ کے ذمے ہے\n' : '📌 ہمارے ذمے ہے\n') +
-      '\nبراہ کرم جلد ادائیگی کریں۔\nشکریہ 🙏'
-    );
+    const waMsg = encodeURIComponent(this._udharReminder(personName));
 
     const avatarColors = ['#b91c1c','#0f6b4b','#3b82f6','#a26a10','#7c3aed','#0891b2','#c2410c','#4338ca'];
     const ac = avatarColors[Math.abs(personName.split('').reduce((a, c) => a + c.charCodeAt(0), 0)) % avatarColors.length];
