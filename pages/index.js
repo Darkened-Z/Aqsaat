@@ -199,9 +199,6 @@ export default class App extends React.Component {
     waQR: null,
     waModal: false,
     waPolling: null,
-    waBotEnabled: false,
-    waBotLog: [],
-    waReminding: false,
     stockFilter: 'all',
     invoices: [],
     invoiceModal: { open: false, person: '', items: [{ desc: '', qty: 1, price: '' }], note: '', date: this.todayStr() },
@@ -1661,14 +1658,9 @@ export default class App extends React.Component {
         body: JSON.stringify({ targets: 'auto' }),
       });
       const data = await resp.json();
-      if (data.error) { alert('Error: ' + data.error); }
-      else {
-        const msg = 'Auto Reminders Sent!\n\n' +
-          '✓ Sent: ' + data.sent + '\n' +
-          (data.failed > 0 ? '✕ Failed: ' + data.failed + '\n' : '') +
-          '\nDetails:\n' + (data.results || []).map(r => (r.ok ? '✓ ' : '✕ ') + r.name + (r.error ? ' — ' + r.error : '')).join('\n');
-        alert(msg);
-      }
+      if (data.error) alert(data.error);
+      else if (!data.names.length) alert('No Udhar reminder is due today.\nآج کوئی یاد دہانی نہیں۔');
+      else alert(data.names.length + ' reminders are on their way:\n\n' + data.names.join('\n'));
     } catch (err) {
       alert('Network error: ' + err.message);
     }
@@ -1682,9 +1674,9 @@ export default class App extends React.Component {
     this.setState({ udharAutoSending: true });
     const result = await this.sendWhatsAppAPI(phone, message);
     this.setState({ udharAutoSending: false });
-    if (result.ok) alert('✓ Reminder sent to ' + personName + ' via WhatsApp!');
+    if (result.ok) alert('✓ Reminder to ' + personName + ' is on its way.');
     else if (result.error) {
-      if (result.error.includes('not connected') || result.error.includes('not configured')) { alert('WhatsApp not connected.\nConnect your WhatsApp from Udhar Book header.\n\nواٹس ایپ منسلک نہیں۔'); this.setState({ waModal: true }); this.startWAPolling(); }
+      if (result.error.includes('not connected') || result.error.includes('not configured')) { alert('WhatsApp not connected. Turn on the shop PC.\nواٹس ایپ منسلک نہیں۔ دکان کا کمپیوٹر چلائیں۔'); this.setState({ waModal: true }); this.startWAPolling(); }
       else alert('Failed: ' + result.error);
     }
   };
@@ -1699,7 +1691,7 @@ export default class App extends React.Component {
     try {
       const resp = await this.apiFetch('/api/whatsapp-status');
       const data = await resp.json();
-      this.setState({ waStatus: data.status, waQR: data.qr || null, waBotEnabled: data.botEnabled || false });
+      this.setState({ waStatus: data.status, waQR: data.qr || null });
     } catch {}
   };
   startWAPolling = () => {
@@ -1711,45 +1703,14 @@ export default class App extends React.Component {
   stopWAPolling = () => {
     if (this.state.waPolling) { clearInterval(this.state.waPolling); this.setState({ waPolling: null }); }
   };
-  connectWhatsApp = async () => {
-    try {
-      const resp = await this.apiFetch('/api/whatsapp-status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'connect' }) });
-      if (!resp.ok) { alert((await resp.json()).error); return; }
-      this.setState({ waModal: true });
-      this.startWAPolling();
-    } catch (err) { alert('Failed to start WhatsApp: ' + err.message); }
-  };
+  openWhatsApp = () => { this.setState({ waModal: true }); this.startWAPolling(); };
   disconnectWhatsApp = async () => {
     if (!confirm('Disconnect WhatsApp?\nواٹس ایپ منقطع کریں؟')) return;
     try {
       await this.apiFetch('/api/whatsapp-status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'disconnect' }) });
-      this.setState({ waStatus: 'disconnected', waQR: null, waModal: false });
+      this.setState({ waStatus: 'starting', waQR: null, waModal: false });
       this.stopWAPolling();
     } catch (err) { alert('Error: ' + err.message); }
-  };
-  toggleWABot = async () => {
-    try {
-      const resp = await this.apiFetch('/api/whatsapp-status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'bot-toggle', enabled: !this.state.waBotEnabled }) });
-      const data = await resp.json();
-      this.setState({ waBotEnabled: data.botEnabled });
-    } catch (err) { alert('Error: ' + err.message); }
-  };
-  fetchBotLog = async () => {
-    try {
-      const resp = await this.apiFetch('/api/whatsapp-status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'bot-log' }) });
-      const data = await resp.json();
-      this.setState({ waBotLog: data.log || [] });
-    } catch {}
-  };
-  sendWAReminders = async () => {
-    if (!confirm('Send reminders to all overdue customers?\nتمام بقایا گاہکوں کو یاد دہانی بھیجیں؟')) return;
-    this.setState({ waReminding: true });
-    try {
-      const resp = await this.apiFetch('/api/whatsapp-status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'send-reminders' }) });
-      const data = await resp.json();
-      alert('Sent: ' + (data.sent || 0) + ' | Failed: ' + (data.failed || 0) + '\nبھیجے: ' + (data.sent || 0) + ' | ناکام: ' + (data.failed || 0));
-    } catch (err) { alert('Error: ' + err.message); }
-    this.setState({ waReminding: false });
   };
   openInvoiceModal = (person) => {
     const items = [{ desc: '', qty: 1, price: '', productId: '' }];
@@ -2233,9 +2194,9 @@ export default class App extends React.Component {
     if (!customer.phone) { alert('No phone number for ' + customer.name); return; }
     const msg = this._installmentReminder(customer, product, plan, installment);
     const result = await this.sendWhatsAppAPI(customer.phone, msg);
-    if (result.ok) alert('✓ Reminder sent to ' + customer.name + '!');
+    if (result.ok) alert('✓ Reminder to ' + customer.name + ' is on its way.');
     else if (result.error) {
-      if (result.error.includes('not connected')) { alert('WhatsApp not connected.\nGo to Udhar Book → tap WA button to scan QR.\n\nواٹس ایپ منسلک نہیں۔'); }
+      if (result.error.includes('not connected')) { alert('WhatsApp not connected. Turn on the shop PC.\nواٹس ایپ منسلک نہیں۔ دکان کا کمپیوٹر چلائیں۔'); }
       else alert('Failed: ' + result.error);
     }
   };
@@ -2256,10 +2217,9 @@ export default class App extends React.Component {
     for (const r of overdueList) {
       const result = await this.sendWhatsAppAPI(r.c.phone, this._installmentReminder(r.c, r.p, r.pl, r.s));
       if (result.ok) sent++; else failed++;
-      if (overdueList.indexOf(r) < overdueList.length - 1) await new Promise(res => setTimeout(res, 2000));
     }
     this.setState({ installmentAutoSending: false });
-    alert('Auto Reminders Done!\n\n✓ Sent: ' + sent + (failed > 0 ? '\n✕ Failed: ' + failed : '') + '\n\nTotal: ' + overdueList.length);
+    alert('Reminders are on their way.\n\n✓ Queued: ' + sent + (failed > 0 ? '\n✕ Failed: ' + failed : '') + '\n\nTotal: ' + overdueList.length);
   };
   exportBackup = () => {
     const data = { customers: this.state.customers, products: this.state.products, plans: this.state.plans, settings: this.state.settings, ledger: this.state.ledger || [], udpiEntries: this.state.udpiEntries || [], invoices: this.state.invoices || [], staff: this.state.staff || [], exportedAt: new Date().toISOString(), version: 2 };
@@ -4567,7 +4527,7 @@ export default class App extends React.Component {
       ),
       !waConnected && overdueList.length > 0 ? h('div', { style: { background: '#f59e0b15', border: '1px solid #f59e0b33', borderRadius: 10, padding: '10px 14px', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 } },
         h('span', { style: { fontSize: 14 } }, '⚠️'),
-        h('div', { style: { flex: 1, color: '#92400e' } }, 'WhatsApp not connected. Go to ', h('strong', {}, 'Udhar Book → WA'), ' button to scan QR for auto-send.'),
+        h('div', { style: { flex: 1, color: '#92400e' } }, 'WhatsApp is not connected, so the Auto buttons cannot send. Turn on the shop PC, or set it up in ', h('strong', {}, 'WA Automation'), '.'),
       ) : null,
       this.card([
         overdueList.length === 0 ? h('div', { style: { padding: '36px 0', textAlign: 'center' } },
@@ -9015,7 +8975,7 @@ export default class App extends React.Component {
                   <div style={{ fontSize: 14, fontWeight: 700, letterSpacing: '-0.2px' }}>{this.state.settings.businessName || 'Udhar Book'}</div>
                   <div style={{ fontSize: 10.5, opacity: .72, fontWeight: 500 }}>Hisaab Kitaab</div>
                 </div>
-                <button onClick={() => { if (this.state.waStatus === 'ready') this.setState({ waModal: true }); else this.connectWhatsApp(); }} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '6px 12px', borderRadius: 16, background: 'rgba(255,255,255,.16)', border: 'none', cursor: 'pointer', color: '#fff', fontSize: 12, fontWeight: 600 }}>
+                <button onClick={this.openWhatsApp} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '6px 12px', borderRadius: 16, background: 'rgba(255,255,255,.16)', border: 'none', cursor: 'pointer', color: '#fff', fontSize: 12, fontWeight: 600 }}>
                   <div style={{ width: 7, height: 7, borderRadius: '50%', background: this.state.waStatus === 'ready' ? '#4ade80' : '#fbbf24' }} />
                   WA
                 </button>
@@ -9094,26 +9054,17 @@ export default class App extends React.Component {
               this.h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 16 } },
                 this.h('div', { style: { width: 10, height: 10, borderRadius: '50%', background: this.state.waStatus === 'ready' ? '#0f6b4f' : this.state.waStatus === 'qr' ? '#f59e0b' : '#c0392b' } }),
                 this.h('div', { style: { fontSize: 13, fontWeight: 700, color: this.state.waStatus === 'ready' ? '#0f6b4f' : '#16211c' } },
-                  this.state.waStatus === 'ready' ? 'Connected' : this.state.waStatus === 'qr' ? 'Scan QR Code' : this.state.waStatus === 'authenticated' ? 'Loading...' : 'Disconnected'),
+                  this.state.waStatus === 'ready' ? 'Connected' : this.state.waStatus === 'qr' ? 'Scan QR Code' : this.state.waStatus === 'starting' ? 'Starting on the shop PC…' : this.state.waStatus === 'offline' ? 'The shop PC is off' : 'Not set up'),
               ),
               this.state.waStatus === 'qr' && this.state.waQR ? this.h('div', { style: { marginBottom: 16 } },
                 this.h('img', { src: this.state.waQR, alt: 'QR Code', style: { width: 220, height: 220, borderRadius: 12, background: 'white', padding: 8 } }),
                 this.h('div', { style: { fontSize: 11, color: '#8b978f', marginTop: 8 } }, 'WhatsApp → Linked Devices → Link'),
               ) : null,
-              this.state.waStatus === 'disconnected' ? this.h('button', { onClick: () => this.connectWhatsApp(), style: { width: '100%', padding: '12px', borderRadius: 14, background: '#25D366', color: 'white', fontWeight: 700, fontSize: 14, border: 'none', marginTop: 8, cursor: 'pointer' } }, 'Connect WhatsApp') : null,
+              ['disconnected', 'offline'].includes(this.state.waStatus) ? this.h('div', { style: { fontSize: 13, color: '#3d4a44', lineHeight: 1.5 } },
+                this.state.waStatus === 'offline' ? 'Turn on the shop PC. It connects by itself within a few minutes.' : 'WhatsApp runs on the shop PC. Set it up once in WA Automation.',
+                this.canUse('automation') ? this.h('button', { onClick: () => { this.setState({ waModal: false }); this.stopWAPolling(); this.go('automation'); }, style: { width: '100%', padding: '12px', borderRadius: 14, background: '#0f6b4f', color: 'white', fontWeight: 700, fontSize: 14, border: 'none', marginTop: 12, cursor: 'pointer' } }, 'Open WA Automation') : null,
+              ) : null,
               this.state.waStatus === 'ready' ? this.h('div', { style: { marginTop: 12, borderTop: '1px solid #e6eae5', paddingTop: 12, textAlign: 'left' } },
-                this.h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 } },
-                  this.h('div', {},
-                    this.h('div', { style: { fontSize: 13, fontWeight: 700, color: '#16211c' } }, 'Auto-Reply Bot'),
-                    this.h('div', { style: { fontSize: 11, color: '#8b978f' } }, 'خودکار جواب'),
-                  ),
-                  this.h('button', { onClick: () => this.toggleWABot(), style: { padding: '6px 14px', borderRadius: 8, fontWeight: 700, fontSize: 12, border: 'none', cursor: 'pointer', background: this.state.waBotEnabled ? '#0f6b4f' : '#f4f6f3', color: this.state.waBotEnabled ? '#fff' : '#8b978f' } }, this.state.waBotEnabled ? 'ON' : 'OFF'),
-                ),
-                this.h('button', { onClick: () => this.sendWAReminders(), disabled: this.state.waReminding, style: { width: '100%', padding: '10px', borderRadius: 10, background: '#eaf5ee', color: '#0f6b4f', fontWeight: 700, fontSize: 13, border: '1px solid #d3e9dd', cursor: 'pointer', marginBottom: 8 } }, this.state.waReminding ? 'Sending...' : '📢 Send Reminders / یاد دہانی'),
-                this.h('button', { onClick: () => this.fetchBotLog(), style: { width: '100%', padding: '8px', borderRadius: 10, background: '#f4f6f3', color: '#3d4a44', fontWeight: 600, fontSize: 12, border: '1px solid #e6eae5', cursor: 'pointer', marginBottom: 8 } }, '📋 View Bot Log'),
-                this.state.waBotLog.length > 0 ? this.h('div', { style: { maxHeight: 150, overflowY: 'auto', fontSize: 11, color: '#3d4a44', background: '#f8faf7', borderRadius: 8, padding: 8, border: '1px solid #e6eae5' } },
-                  this.state.waBotLog.map(function(log, i) { return React.createElement('div', { key: i, style: { padding: '3px 0', borderBottom: i < 10 ? '1px solid #eef1ec' : 'none' } }, log.time + ' · ' + log.from + ' → ' + log.action); }),
-                ) : null,
                 this.h('div', { style: { marginTop: 10 } },
                   this.h('button', { onClick: () => this.disconnectWhatsApp(), style: { width: '100%', padding: '10px', borderRadius: 12, background: '#fff', color: '#c0392b', fontWeight: 700, fontSize: 12, border: '1.5px solid #c0392b', cursor: 'pointer' } }, 'Disconnect'),
                 ),

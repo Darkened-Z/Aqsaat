@@ -2,8 +2,9 @@ import { requireRole, requireModule } from '../../lib/staff';
 import { updateShopData } from '../../lib/shopData';
 import { supabaseAdmin, SHOP_ID } from '../../lib/serverAuth';
 import { config, DEFAULTS } from '../../lib/waAutomation';
+import { dropAutomatic } from '../../lib/waBot';
 
-const BOOLS = ['enabled', 'reminders', 'receipts', 'monthly', 'ownerSummary'];
+const BOOLS = ['enabled', 'reminders', 'receipts', 'monthly', 'ownerSummary', 'udhar'];
 
 // Owner-only. Reads/saves the WhatsApp automation settings (settings.waAuto). The
 // sender picks them up on its next 5-minute run.
@@ -23,5 +24,7 @@ export default async function handler(req, res) {
   next.summaryHour = Math.min(23, Math.max(12, parseInt(b.summaryHour, 10) || DEFAULTS.summaryHour));
   const r = await updateShopData(d => ({ ...d, settings: { ...(d.settings || {}), waAuto: next } }));
   if (r.error) return res.status(500).json({ error: r.error });
+  // The queue table may not exist yet; the switch itself is already saved.
+  if (!next.enabled) await dropAutomatic().catch(() => {});
   res.json({ ok: true, config: config({ waAuto: next }) });
 }

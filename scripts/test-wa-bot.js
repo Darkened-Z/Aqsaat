@@ -1,0 +1,146 @@
+// The queue and the shop-PC bot against an in-memory database and a fake WhatsApp.
+// Needs Node 24. Run: npm run test:wa
+const assert = require('assert');
+const { registerHooks } = require('module');
+const { pathToFileURL } = require('url');
+const path = require('path');
+const { createBot } = require('../public/bot/bot.js');
+
+const db = { shops: [], wa_bot: [], wa_messages: [] };
+let seq = 0, failInsert = false;
+class Query {
+  constructor(t) { this.t = t; this.f = []; }
+  select(c, o) { this.sel = c; this.o = o || {}; return this; }
+  update(v) { this.op = 'update'; this.v = v; return this; }
+  insert(v) { this.op = 'insert'; this.v = v; return this; }
+  upsert(v) { this.op = 'upsert'; this.v = v; return this; }
+  add(fn) { this.f.push(fn); return this; }
+  eq(k, v) { return this.add(r => r[k] === v); }
+  neq(k, v) { return this.add(r => r[k] !== v); }
+  in(k, a) { return this.add(r => a.includes(r[k])); }
+  lt(k, v) { return this.add(r => r[k] != null && r[k] < v); }
+  gte(k, v) { return this.add(r => r[k] >= v); }
+  order(k, o) { this.ord = [k, o && o.ascending === false]; return this; }
+  limit(n) { this.n = n; return this; }
+  single() { this.one = true; return this; }
+  maybeSingle() { this.one = true; return this; }
+  then(ok) { ok(this.run()); }
+  run() {
+    if (this.op === 'insert') {
+      if (failInsert) return { error: { message: 'down' } };
+      db[this.t].push(...[].concat(this.v).map(v => ({ id: ++seq, keys: [], status: 'queued', created_at: new Date(clock).toISOString(), ...v })));
+      return { data: null };
+    }
+    if (this.op === 'upsert') { db[this.t] = [{ state: {}, built_at: '1970-01-01T00:00:00.000Z', built_from: null, ...db[this.t][0], ...this.v }]; return { data: null }; }
+    let rows = db[this.t].filter(r => this.f.every(fn => fn(r)));
+    if (this.op === 'update') rows.forEach(r => Object.assign(r, this.v));
+    if (this.ord) rows = rows.slice().sort((a, b) => (a[this.ord[0]] - b[this.ord[0]]) * (this.ord[1] ? -1 : 1));
+    if (this.n) rows = rows.slice(0, this.n);
+    if (this.o && this.o.head) return { count: rows.length };
+    rows = structuredClone(rows);
+    if (this.t === 'shops' && /data->/.test(this.sel || '')) rows = rows.map(r => r.data);
+    return { data: this.one ? rows[0] || null : rows };
+  }
+}
+let clock = 0;
+globalThis.__waTestDb = { from: t => new Query(t) };
+registerHooks({
+  resolve(s, ctx, next) {
+    if (s === './serverAuth') return { url: 'fake:auth', shortCircuit: true };
+    return next(s.startsWith('./') && !path.extname(s) ? s + '.js' : s, ctx);
+  },
+  load(u, ctx, next) {
+    if (u === 'fake:auth') return { format: 'module', shortCircuit: true, source: "export const SHOP_ID = 'aqsat-main'; export const supabaseAdmin = globalThis.__waTestDb;" };
+    return next(u, u.endsWith('/lib/waBot.js') ? { ...ctx, format: 'module' } : ctx);
+  },
+});
+
+const pk = (d, h = 11, m = 0) => Date.parse(`${d}T00:00:00Z`) + (h - 5) * 3600000 + m * 60000;
+const plan = (i, o = {}) => ({ id: 'pl_' + i, customerId: 'c1', status: 'active', down: 0, schedule: [{ n: 1, amount: 5000, dueDate: '2027-01-10', paid: false }], ...o });
+let touch = 0;
+function setShop(plans, waAuto = {}) {
+  db.shops = [{ id: 'aqsat-main', updated_at: new Date(1e12 + ++touch).toISOString(), data: { customers: [{ id: 'c1', name: 'Test', phone: '03000000001' }], products: [], plans, udpiEntries: [], settings: { waAuto: { enabled: true, ownerSummary: false, ...waAuto } } } }];
+}
+
+(async () => {
+  const lib = await import(pathToFileURL(path.join(__dirname, '../lib/waBot.js')));
+  const token = async () => { db.wa_bot = []; db.wa_messages = []; return lib.newToken(); };
+  const poll = async (t, body, at) => { clock = at; return lib.poll(await lib.botByToken(t), body, at); };
+  const ready = (results) => ({ status: 'ready', results });
+  const by = s => db.wa_messages.filter(m => m.status === s).length;
+
+  const tests = {
+    async 'a wrong or replaced code is refused'() {
+      const a = await token(); assert.ok(await lib.botByToken(a)); assert.equal(await lib.botByToken('x'), null); assert.equal(await lib.botByToken(''), null);
+      const b = await lib.newToken(); assert.equal(await lib.botByToken(a), null); assert.ok(await lib.botByToken(b));
+      assert.ok(!JSON.stringify(db.wa_bot).includes(b));
+    },
+    async 'nothing is queued until WhatsApp is linked, or while automation is off'() {
+      const t = await token(); setShop([plan(1)]);
+      assert.deepEqual((await poll(t, { status: 'qr', qr: 'abc' }, pk('2027-01-10'))).messages, []); assert.equal(db.wa_messages.length, 0);
+      setShop([plan(1)], { enabled: false });
+      assert.deepEqual((await poll(t, ready(), pk('2027-01-10'))).messages, []); assert.equal(db.wa_messages.length, 0);
+    },
+    async 'each message goes to the PC once'() {
+      const t = await token(); setShop([plan(1)]);
+      const r = await poll(t, ready(), pk('2027-01-10')); assert.equal(r.messages.length, 1); assert.equal(r.messages[0].phone, '923000000001');
+      assert.equal((await poll(t, ready(), pk('2027-01-10', 11, 1))).messages.length, 0);
+      await poll(t, ready([{ id: r.messages[0].id, ok: true }]), pk('2027-01-10', 11, 2)); assert.equal(by('sent'), 1);
+      setShop([plan(1)]); assert.equal((await poll(t, ready(), pk('2027-01-10', 12))).messages.length, 0);
+    },
+    async 'a PC that dies mid-send never causes a repeat'() {
+      const t = await token(); setShop([plan(1)]);
+      await poll(t, ready(), pk('2027-01-10'));
+      setShop([plan(1)]); assert.equal((await poll(t, ready(), pk('2027-01-10', 13))).messages.length, 0); assert.equal(by('unknown'), 1);
+    },
+    async 'a message left waiting is rewritten, not sent late'() {
+      const t = await token(); setShop(Array.from({ length: 8 }, (_, i) => plan(i)));
+      const r = await poll(t, ready(), pk('2027-01-10', 21)); assert.equal(r.messages.length, 5);
+      const n = await poll(t, ready(r.messages.map(m => ({ id: m.id, ok: true }))), pk('2027-01-11', 9)); assert.equal(n.messages.length, 0); assert.equal(by('expired'), 3);
+      setShop(Array.from({ length: 8 }, (_, i) => plan(i)));
+      const l = await poll(t, ready(), pk('2027-01-13', 11)); assert.equal(l.messages.length, 5); assert.match(l.messages[0].text, /3 دن گزر/);
+    },
+    async 'no more than 60 automatic messages a day'() {
+      const t = await token(); setShop(Array.from({ length: 90 }, (_, i) => plan(i)));
+      let got = 0;
+      for (let m = 0; m < 120; m++) { const at = pk('2027-01-08', 11, m); if (m % 16 === 0) db.shops[0].updated_at = new Date(1e12 + ++touch).toISOString(); const r = await poll(t, ready(), at); got += r.messages.length; await poll(t, ready(r.messages.map(x => ({ id: x.id, ok: true }))), at + 20000).then(x => { got += x.messages.length; }); }
+      assert.equal(got, 60);
+      let next = 0; for (let m = 0; m < 60; m++) { const r = await poll(t, ready(), pk('2027-01-09', 11, m)); next += r.messages.length; } assert.equal(next, 30);
+    },
+    async 'if queueing fails the message is lost, never doubled'() {
+      const t = await token(); setShop([plan(1)]); failInsert = true;
+      await assert.rejects(poll(t, ready(), pk('2027-01-10'))); failInsert = false;
+      setShop([plan(1)]); assert.equal((await poll(t, ready(), pk('2027-01-10', 12))).messages.length, 0);
+    },
+    async 'hand-pressed messages need the PC on'() {
+      const t = await token(); setShop([], { enabled: false });
+      assert.match((await lib.enqueue([{ phone: '03000000001', text: 'x' }])).error, /shop PC/);
+      await poll(t, ready(), Date.now());
+      assert.match((await lib.enqueue([{ phone: '0411', text: 'x' }])).error, /mobile/);
+      assert.ok((await lib.enqueue([{ phone: '03000000001', text: 'x' }])).ok);
+      assert.equal((await poll(t, ready(), Date.now())).messages.length, 1);
+    },
+    async 'switching off cancels waiting automatic messages only'() {
+      await token(); db.wa_messages = [{ id: 1, shop_id: 'aqsat-main', kind: 'due0', status: 'queued' }, { id: 2, shop_id: 'aqsat-main', kind: 'manual', status: 'queued' }];
+      await lib.dropAutomatic(); assert.deepEqual(db.wa_messages.map(m => m.status), ['cancelled', 'queued']);
+    },
+    async 'the bot sends, reports, and handles bad numbers, a lost link and a dead site'() {
+      const on = {}; const out = []; let online = true;
+      const client = { on: (e, f) => { on[e] = f; }, getNumberId: async p => (p.endsWith('2') ? null : { _serialized: p + '@c.us' }), sendMessage: async (to, x) => { out.push([to, x]); }, logout: async () => out.push('logout') };
+      const calls = []; let reply = { messages: [] };
+      const bot = createBot({ client, gap: 0, call: async b => { if (!online) throw new Error('down'); calls.push(structuredClone(b)); const r = reply; reply = { messages: [] }; return r; } });
+      on.qr('Q'); await bot.step(); assert.equal(calls[0].status, 'qr'); assert.equal(calls[0].qr, 'Q');
+      on.ready(); reply = { messages: [{ id: 1, phone: '1', text: 'a' }, { id: 2, phone: '2', text: 'b' }] };
+      assert.equal(await bot.step(), 'again'); assert.deepEqual(out, [['1@c.us', 'a']]);
+      online = false; await assert.rejects(bot.step()); online = true;
+      assert.equal(await bot.step(), 'wait'); assert.deepEqual(calls.at(-1).results.map(r => [r.id, !!r.ok]), [[1, true], [2, false]]); assert.equal(calls.at(-1).qr, null);
+      await bot.step(); assert.deepEqual(calls.at(-1).results, []);
+      bot.st.status = 'starting'; reply = { messages: [{ id: 3, phone: '1', text: 'c' }] }; await bot.step(); assert.deepEqual(bot.st.results, [{ id: 3, retry: true }]);
+      reply = { logout: true }; assert.equal(await bot.step(), 'restart'); assert.equal(out.at(-1), 'logout');
+    },
+  };
+  let bad = 0;
+  for (const [name, fn] of Object.entries(tests)) { try { await fn(); console.log('ok   ' + name); } catch (e) { bad++; console.log('FAIL ' + name + '\n     ' + String(e.stack).split('\n').slice(0, 9).join('\n     ')); } }
+  console.log(`${Object.keys(tests).length - bad} passed, ${bad} failed`);
+  process.exit(bad ? 1 : 0);
+})();
