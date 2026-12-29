@@ -1,78 +1,18 @@
 import { supabaseAdmin, SHOP_ID } from '../../lib/serverAuth';
 import { requireModule } from '../../lib/staff';
-import { pkToday } from '../../lib/recovery';
-import { shopNameOf, udharText } from '../../lib/waAutomation';
-const wa = require('../../lib/whatsapp');
+import { enqueue } from '../../lib/waBot';
+import { pkDate, udharDue } from '../../lib/waAutomation';
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
   if (!(await requireModule(req, res, 'udharbook'))) return;
-
-  const status = wa.getStatus();
-  if (status.status !== 'ready') {
-    return res.status(503).json({ error: 'WhatsApp not connected. Open Settings → WhatsApp to scan QR.', status: status.status });
-  }
-
-  const { data: shop } = await supabaseAdmin.from('shops').select('data').eq('id', SHOP_ID).single();
-  if (!shop) return res.status(404).json({ error: 'Shop data not found' });
-
-  const d = shop.data;
-  const entries = (d.udpiEntries || []).filter(u => !u._deleted);
-  const customers = (d.customers || []).filter(c => !c._deleted);
-  const settings = d.settings || {};
-  const udharMeta = settings.udharMeta || {};
-  const today = pkToday();
-
-  const people = {};
-  entries.forEach(u => {
-    const name = u.person.trim();
-    if (!people[name]) people[name] = { name, lent: 0, borrowed: 0, pending: [] };
-    if (u.direction === 'lent' && !u.returned) {
-      const remaining = u.amount - (u.returnedAmount || 0);
-      people[name].lent += remaining;
-      people[name].pending.push({ note: u.note, amount: remaining, dueDate: u.dueDate });
-    }
-    if (u.direction === 'borrowed' && !u.returned) {
-      people[name].borrowed += u.amount - (u.returnedAmount || 0);
-    }
-  });
-
-  const results = [];
-  const targets = req.body.targets || 'auto';
-
-  let toRemind = [];
-  if (targets === 'auto') {
-    Object.values(people).forEach(p => {
-      const meta = udharMeta[p.name] || {};
-      const balance = p.lent - p.borrowed;
-      if (balance <= 0) return;
-      const hasReminderDue = meta.reminderDate && meta.reminderDate <= today;
-      const hasOverdue = p.pending.some(e => e.dueDate && e.dueDate < today);
-      if (hasReminderDue || hasOverdue) {
-        let phone = meta.phone || null;
-        if (!phone) {
-          const pLower = p.name.trim().toLowerCase();
-          const customer = customers.find(c => c.name && c.phone && c.name.trim().toLowerCase() === pLower);
-          if (customer && customer.phone) phone = customer.phone;
-        }
-        if (phone) {
-          toRemind.push({ ...p, phone, balance });
-        }
-      }
-    });
-  }
-
-  for (const person of toRemind) {
-    const message = udharText({ shopName: shopNameOf(settings), name: person.name, balance: person.balance });
-
-    const result = await wa.sendMessage(person.phone, message);
-    results.push({ name: person.name, phone: person.phone, ...result });
-
-    // 2s delay between messages to avoid spam detection
-    if (toRemind.indexOf(person) < toRemind.length - 1) {
-      await new Promise(r => setTimeout(r, 2000));
-    }
-  }
-
-  res.json({ sent: results.filter(r => r.ok).length, failed: results.filter(r => !r.ok).length, results });
+  try {
+    const { data, error } = await supabaseAdmin.from('shops').select('customers:data->customers, udpiEntries:data->udpiEntries, settings:data->settings').eq('id', SHOP_ID).single();
+    if (error) throw new Error(error.message);
+    const due = udharDue(data, pkDate(Date.now()));
+    if (!due.length) return res.json({ ok: true, names: [] });
+    const r = await enqueue(due.map(p => ({ phone: p.phone, text: p.text })));
+    if (!r.ok) return res.status(503).json(r);
+    res.json({ ok: true, names: due.map(p => p.name) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
 }

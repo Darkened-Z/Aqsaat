@@ -10,7 +10,9 @@ const shop = (plans, waAuto = {}, extra = {}) => ({
   customers: [{ id: 'c1', name: 'Test Customer', phone: '0300 0000001' }], products: [{ id: 'p1', name: 'Phone X' }], plans,
   settings: { businessName: 'Test Shop ', waAuto: { enabled: true, ownerPhone: '03000000009', ...waAuto } }, ...extra,
 });
-const live = { baseline: true, sent: {} };
+const nights = Object.fromEntries(Array.from({ length: 60 }, (_, i) => ['owner:' + new Date(Date.UTC(2026, 11, 1 + i)).toISOString().slice(0, 10), '2027-01-10']));
+delete nights['owner:2027-01-10'];
+const live = { baseline: true, sent: nights };
 const run = (s, now, state = live, opt) => buildQueue(s, state, now, opt);
 const kinds = r => r.messages.map(m => m.kind);
 const mark = r => { r.messages.forEach(m => m.keys.forEach(k => { r.state.sent[k] = '2027-01-10'; })); return r.state; };
@@ -18,7 +20,7 @@ const mark = r => { r.messages.forEach(m => m.keys.forEach(k => { r.state.sent[k
 const tests = {
   'off sends nothing'() { assert.deepEqual(run(shop([plan([row(1, '2027-01-10')])], { enabled: false }), pk('2027-01-10')).messages, []); },
   'reminders go 3 days before, on the day and 3 days late, once each'() {
-    const s = shop([plan([row(1, '2027-01-10')])]);
+    const s = shop([plan([row(1, '2027-01-10')])], { ownerSummary: false });
     let state = live; const seen = [];
     for (let i = 4; i <= 20; i++) for (const h of [7, 11, 15]) {
       const r = run(s, pk(`2027-01-${String(i).padStart(2, '0')}`, h), state);
@@ -96,7 +98,21 @@ const tests = {
   'owner summary adds the cash, not the face value'() {
     const s = shop([plan([paid(1, '2027-01-10', '2027-01-10', 3000), row(2, '2027-01-11'), row(3, '2027-02-11')]), plan([row(1, '2027-01-02')], { id: 'pl_b' })]);
     const t = run(s, pk('2027-01-10', 21)).messages.find(m => m.kind === 'owner').text;
-    assert.match(t, /collected: Rs 3,000 \(1\)/); assert.match(t, /Overdue: 1 plans, Rs 5,000/); assert.match(t, /tomorrow: 1, Rs 5,000/);
+    assert.match(t, /collected: Rs 3,000 \(1\)/); assert.match(t, /Overdue: 1 plans, Rs 5,000/); assert.match(t, /next day: 1, Rs 5,000/);
+  },
+  'a missed owner summary comes next morning, but not on the first run'() {
+    const s = shop([plan([paid(1, '2027-01-10', '2027-01-10', 3000)])], { receipts: false });
+    const r = run(s, pk('2027-01-11', 9)); assert.deepEqual(kinds(r), ['owner']); assert.match(r.messages[0].text, /summary, 2027-01-10/); assert.match(r.messages[0].text, /Rs 3,000/);
+    assert.deepEqual(kinds(run(s, pk('2027-01-11', 10), mark(r))), []); assert.deepEqual(kinds(run(s, pk('2027-01-11', 9), null)), []);
+  },
+  'Udhar reminders only on Monday, net balance, right person'() {
+    const u = (person, direction, amount, o = {}) => ({ person, direction, amount, returned: false, ...o });
+    const s = shop([], { udhar: true }, {
+      customers: [{ id: 'a', name: 'Ali', phone: '03000000002' }, { id: 'b', name: 'Bilal', phone: '03000000003' }],
+      udpiEntries: [u('Ali', 'lent', 5000, { dueDate: '2027-01-01', returnedAmount: 1000 }), u('ali ', 'borrowed', 500), u('Bilal', 'lent', 900), u('Ali Raza', 'lent', 700, { dueDate: '2027-01-01' })],
+    });
+    const r = run(s, pk('2027-01-04')); assert.deepEqual(kinds(r), ['udhar']); assert.match(r.messages[0].text, /3,500/);
+    assert.deepEqual(kinds(run(s, pk('2027-01-05'))), []); assert.deepEqual(kinds(run(s, pk('2027-01-04', 12), mark(r))), []);
   },
   'a run is capped and the rest is reported'() {
     const plans = Array.from({ length: 50 }, (_, i) => plan([row(1, '2027-01-10')], { id: 'pl_' + i }));

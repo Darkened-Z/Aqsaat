@@ -3,12 +3,33 @@ import { C } from '../lib/ui/AuthGate';
 import { supabase, SHOP_ID } from '../lib/supabase';
 import { buildQueue } from '../lib/waAutomation';
 
-const KINDS = { receipt: 'Receipt', due3: 'Due in 3 days', due0: 'Due today', late3: '3 days late', monthly: 'Monthly statement', owner: 'Owner summary' };
+const KINDS = { receipt: 'Receipt', due3: 'Due in 3 days', due0: 'Due today', late3: '3 days late', monthly: 'Monthly statement', owner: 'Owner summary', udhar: 'Udhar reminder', manual: 'Sent by hand' };
+const STATES = { queued: 'Waiting', sending: 'Sending', sent: 'Sent', failed: 'Failed', unknown: 'Not confirmed', expired: 'Too old, skipped', cancelled: 'Cancelled' };
+const ago = iso => { const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago'; };
 
 export class Automation extends React.Component {
-  state = { cfg: null, saving: false, msg: '', bot: null, preview: null, open: null };
+  state = { cfg: null, saving: false, msg: '', bot: null, log: [], code: '', copied: false, preview: null, open: null };
 
-  componentDidMount() { this.load(); }
+  componentDidMount() {
+    this.load(); this.checkBot();
+    this.timer = setInterval(() => { if (document.visibilityState === 'visible') this.checkBot(); }, 5000);
+  }
+  componentWillUnmount() { clearInterval(this.timer); }
+
+  checkBot = async () => {
+    try {
+      const bot = await this.props.api('/api/whatsapp-status');
+      this.setState({ bot });
+      this.tick = (this.tick || 0) + 1;
+      if (bot.setUp && this.tick % 6 === 1) this.setState({ log: (await this.props.api('/api/whatsapp-status', { method: 'POST', body: { action: 'log' } })).messages });
+    } catch (e) { this.setState({ bot: { status: 'error', message: e.message } }); }
+  };
+
+  newCode = async () => {
+    if (this.state.bot && this.state.bot.setUp && !window.confirm('A new code stops the PC that is set up now until the setup is run on it again. Make a new code?')) return;
+    try { this.setState({ code: (await this.props.api('/api/whatsapp-status', { method: 'POST', body: { action: 'new-token' } })).token, copied: false }); } catch (e) { this.setState({ msg: e.message }); }
+  };
+  copyCode = async () => { try { await navigator.clipboard.writeText(this.state.code); this.setState({ copied: true }); } catch (e) { window.prompt('Copy this code', this.state.code); } };
 
   load = async () => {
     try {
@@ -16,7 +37,6 @@ export class Automation extends React.Component {
       this.setState({ cfg: config });
       this.preview(config);
     } catch (e) { this.setState({ msg: e.message }); }
-    try { this.setState({ bot: await this.props.api('/api/whatsapp-status', { method: 'POST', body: { action: 'auto-status' } }) }); } catch (e) { this.setState({ bot: { error: e.message } }); }
   };
 
   // What a run would send today, ignoring what already went out.
@@ -39,13 +59,6 @@ export class Automation extends React.Component {
     this.setState({ saving: false });
   };
 
-  runNow = async () => {
-    try {
-      const r = await this.props.api('/api/whatsapp-status', { method: 'POST', body: { action: 'auto-run' } });
-      this.setState({ bot: { ...this.state.bot, last: r.last }, msg: r.last ? `Sent ${r.last.sent}, failed ${r.last.failed}` : 'Nothing to send (or WhatsApp not connected)' });
-    } catch (e) { this.setState({ msg: e.message }); }
-  };
-
   render() {
     const { cfg, bot, preview } = this.state;
     if (!cfg) return <div style={{ color: C.mut }}>{this.state.msg || 'Loading…'}</div>;
@@ -57,9 +70,14 @@ export class Automation extends React.Component {
     );
     const counts = {};
     (preview ? preview.messages : []).forEach(m => { counts[m.kind] = (counts[m.kind] || 0) + 1; });
-    const botLine = !bot ? 'Checking…'
-      : bot.running ? `Connected. Last run: ${bot.last ? new Date(bot.last.at).toLocaleString() + `, sent ${bot.last.sent}, failed ${bot.last.failed}${bot.last.waiting ? `, ${bot.last.waiting} waiting for next run` : ''}` : 'not yet'}`
-      : 'Nothing is being sent. WhatsApp is not connected to this site yet, so these settings are only saved for later.';
+    const st = bot && bot.status;
+    const [botLine, botColor] = !bot ? ['Checking…', C.mut]
+      : st === 'error' ? [bot.message, C.red]
+      : st === 'ready' ? ['WhatsApp is connected on the shop PC.' + (cfg.enabled ? '' : ' Automatic messages are off, so only the Auto buttons send.'), C.green]
+      : st === 'qr' ? ['Scan the QR code below with the shop phone.', C.amber]
+      : st === 'starting' ? ['The shop PC is starting WhatsApp…', C.amber]
+      : st === 'offline' ? [`The shop PC is off or has no internet, so nothing is being sent. Last seen ${ago(bot.seenAt)}.`, C.red]
+      : ['Nothing is being sent. The shop PC is not set up yet.', C.red];
     return (
       <div>
         <div style={card}>
@@ -67,12 +85,13 @@ export class Automation extends React.Component {
             <input type="checkbox" checked={!!cfg.enabled} onChange={e => this.set('enabled', e.target.checked)} style={{ width: 22, height: 22 }} />
             <span style={{ flex: 1, fontSize: 17, fontWeight: 800 }}>Automatic WhatsApp messages {cfg.enabled ? 'ON' : 'OFF'}</span>
           </label>
-          <div style={{ fontSize: 13, color: bot && !bot.running ? C.red : C.mut, fontWeight: bot && !bot.running ? 700 : 400 }}>{botLine}</div>
+          <div style={{ fontSize: 13, color: botColor, fontWeight: 700 }}>{botLine}</div>
         </div>
         <div style={card}>
           {toggle('reminders', 'Due reminders — 3 days before, on the day, 3 days late', 'قسط کی یاد دہانی')}
           {toggle('receipts', 'Receipt when an installment is marked paid', 'ادائیگی کی رسید')}
           {toggle('monthly', 'Monthly statement on the 1st to every active customer', 'ماہانہ حساب')}
+          {toggle('udhar', 'Udhar reminders every Monday, to people with a reminder date or a late entry', 'ادھار کی یاد دہانی')}
           {toggle('ownerSummary', 'Nightly summary to the owner', 'مالک کو روزانہ خلاصہ')}
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', paddingTop: 12 }}>
             <label style={{ flex: '1 1 200px' }}><div style={{ fontSize: 12, color: C.mut, fontWeight: 700 }}>Owner WhatsApp number</div>
@@ -84,10 +103,39 @@ export class Automation extends React.Component {
           </div>
           <div style={{ display: 'flex', gap: 10, marginTop: 14, alignItems: 'center', flexWrap: 'wrap' }}>
             <button onClick={this.save} disabled={this.state.saving} style={{ padding: '11px 18px', borderRadius: 10, background: C.green, color: '#fff', fontWeight: 700, border: 'none', cursor: 'pointer' }}>{this.state.saving ? 'Saving…' : 'Save'}</button>
-            {bot && bot.running ? <button onClick={this.runNow} style={{ padding: '11px 18px', borderRadius: 10, background: '#fff', border: '1px solid ' + C.line, fontWeight: 700, cursor: 'pointer' }}>Run now</button> : null}
             <span style={{ fontSize: 13, color: C.green, fontWeight: 600 }}>{this.state.msg}</span>
           </div>
         </div>
+        <div style={card}>
+          <div style={{ fontWeight: 800, marginBottom: 8 }}>Shop PC</div>
+          {bot && bot.qr ? (
+            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
+              <img src={bot.qr} alt="WhatsApp QR code" width={220} height={220} style={{ border: '1px solid ' + C.line, borderRadius: 12 }} />
+              <div style={{ fontSize: 14, lineHeight: 1.7, flex: '1 1 200px' }}>On the shop phone open WhatsApp, then Settings, Linked devices, Link a device, and scan this code.</div>
+            </div>
+          ) : null}
+          <ol style={{ margin: 0, paddingLeft: 18, fontSize: 14, lineHeight: 1.8 }}>
+            <li>On the shop PC, <a href="/bot/Aqsaat-WhatsApp-Setup.bat" download style={{ color: C.green, fontWeight: 700 }}>download the setup</a> and open it. If Windows warns, press More info, then Run anyway.</li>
+            <li>{this.state.code
+              ? <span>Paste this code in the black window: <code style={{ background: C.soft, padding: '2px 6px', borderRadius: 6, wordBreak: 'break-all' }}>{this.state.code}</code> <button onClick={this.copyCode} style={{ border: '1px solid ' + C.line, background: '#fff', borderRadius: 8, padding: '3px 10px', fontWeight: 700, cursor: 'pointer' }}>{this.state.copied ? 'Copied' : 'Copy'}</button></span>
+              : <button onClick={this.newCode} style={{ border: '1px solid ' + C.line, background: '#fff', borderRadius: 8, padding: '3px 10px', fontWeight: 700, cursor: 'pointer' }}>Make a setup code</button>}</li>
+            <li>Scan the QR code that shows here. After that it starts by itself whenever the PC is on.</li>
+          </ol>
+          <div style={{ fontSize: 12, color: C.mut, marginTop: 8 }}>Set the PC not to sleep while the shop is open. Messages wait while it is off.</div>
+        </div>
+        {this.state.log.length ? (
+          <div style={card}>
+            <div style={{ fontWeight: 800, marginBottom: 6 }}>Latest messages</div>
+            {this.state.log.map(m => (
+              <div key={m.id} style={{ borderTop: '1px solid ' + C.line, padding: '7px 0', fontSize: 13, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <b>{KINDS[m.kind] || m.kind}</b><span>{m.phone}</span>
+                <span style={{ marginLeft: 'auto', fontWeight: 700, color: m.status === 'sent' ? C.green : ['failed', 'unknown'].includes(m.status) ? C.red : C.mut }}>{STATES[m.status] || m.status}</span>
+                <span style={{ color: C.mut }}>{ago(m.done_at || m.created_at)}</span>
+                {m.error ? <span style={{ flexBasis: '100%', color: C.mut }}>{m.error}</span> : null}
+              </div>
+            ))}
+          </div>
+        ) : null}
         <div style={card}>
           <div style={{ fontWeight: 800, marginBottom: 4 }}>Today's messages (preview)</div>
           <div style={{ fontSize: 12, color: C.mut, marginBottom: 10 }}>What today's messages would be with these settings. This is only a preview.</div>
