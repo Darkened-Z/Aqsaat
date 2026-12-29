@@ -6,7 +6,7 @@ import { config, DEFAULTS } from '../../lib/waAutomation';
 const BOOLS = ['enabled', 'reminders', 'receipts', 'monthly', 'ownerSummary'];
 
 // Owner-only. Reads/saves the WhatsApp automation settings (settings.waAuto). The
-// shop-PC bot picks them up on its next 5-minute run.
+// sender picks them up on its next 5-minute run.
 export default async function handler(req, res) {
   if (!(await requireModule(req, res, 'automation'))) return;
   if (req.method === 'GET') {
@@ -19,7 +19,7 @@ export default async function handler(req, res) {
   const next = { updatedAt: new Date().toISOString() };
   BOOLS.forEach(k => { next[k] = typeof b[k] === 'boolean' ? b[k] : DEFAULTS[k]; });
   next.ownerPhone = String(b.ownerPhone || '').replace(/[^0-9+]/g, '').slice(0, 16);
-  next.reminderHour = Math.min(22, Math.max(7, parseInt(b.reminderHour, 10) || DEFAULTS.reminderHour));
+  next.reminderHour = Math.min(20, Math.max(8, parseInt(b.reminderHour, 10) || DEFAULTS.reminderHour));
   next.summaryHour = Math.min(23, Math.max(12, parseInt(b.summaryHour, 10) || DEFAULTS.summaryHour));
   const r = await updateShopData(d => ({ ...d, settings: { ...(d.settings || {}), waAuto: next } }));
   if (r.error) return res.status(500).json({ error: r.error });

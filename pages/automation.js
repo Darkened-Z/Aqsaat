@@ -1,7 +1,7 @@
 import React from 'react';
 import { C } from '../lib/ui/AuthGate';
 import { supabase, SHOP_ID } from '../lib/supabase';
-import { buildQueue, pkDate } from '../lib/waAutomation';
+import { buildQueue } from '../lib/waAutomation';
 
 const KINDS = { receipt: 'Receipt', due3: 'Due in 3 days', due0: 'Due today', late3: '3 days late', monthly: 'Monthly statement', owner: 'Owner summary' };
 
@@ -23,9 +23,7 @@ export class Automation extends React.Component {
   preview = async (cfg) => {
     const { data } = await supabase.from('shops').select('data').eq('id', SHOP_ID).maybeSingle();
     const shop = (data && data.data) || {};
-    const today = pkDate(Date.now());
-    const at = Date.parse(today + 'T00:00:00Z') - 5 * 3600000 + Math.max(cfg.reminderHour, cfg.summaryHour) * 3600000;
-    const { messages, pending } = buildQueue({ ...shop, settings: { ...(shop.settings || {}), waAuto: { ...cfg, enabled: true, maxPerRun: 500 } } }, { baseline: true, sent: {} }, at);
+    const { messages, pending } = buildQueue({ ...shop, settings: { ...(shop.settings || {}), waAuto: { ...cfg, enabled: true, maxPerRun: 500 } } }, { baseline: true, sent: {} }, Date.now(), { anyHour: true });
     this.setState({ preview: { messages, pending } });
   };
 
@@ -35,7 +33,7 @@ export class Automation extends React.Component {
     this.setState({ saving: true, msg: '' });
     try {
       const { config } = await this.props.api('/api/automation', { method: 'POST', body: this.state.cfg });
-      this.setState({ cfg: config, msg: 'Saved. The shop PC picks it up within 5 minutes.' });
+      this.setState({ cfg: config, msg: 'Saved.' });
       this.preview(config);
     } catch (e) { this.setState({ msg: e.message }); }
     this.setState({ saving: false });
@@ -59,9 +57,9 @@ export class Automation extends React.Component {
     );
     const counts = {};
     (preview ? preview.messages : []).forEach(m => { counts[m.kind] = (counts[m.kind] || 0) + 1; });
-    const botLine = !bot ? 'Checking…' : bot.error ? 'Bot not reachable from here — it runs on the shop PC (START.bat).'
-      : bot.running ? `Running on this server. Last run: ${bot.last ? new Date(bot.last.at).toLocaleString() + ` — sent ${bot.last.sent}, failed ${bot.last.failed}${bot.last.waiting ? `, ${bot.last.waiting} waiting for next run` : ''}` : 'not yet'}`
-      : 'Not running here. It starts on the shop PC once WhatsApp is connected.';
+    const botLine = !bot ? 'Checking…'
+      : bot.running ? `Connected. Last run: ${bot.last ? new Date(bot.last.at).toLocaleString() + `, sent ${bot.last.sent}, failed ${bot.last.failed}${bot.last.waiting ? `, ${bot.last.waiting} waiting for next run` : ''}` : 'not yet'}`
+      : 'Nothing is being sent. WhatsApp is not connected to this site yet, so these settings are only saved for later.';
     return (
       <div>
         <div style={card}>
@@ -69,7 +67,7 @@ export class Automation extends React.Component {
             <input type="checkbox" checked={!!cfg.enabled} onChange={e => this.set('enabled', e.target.checked)} style={{ width: 22, height: 22 }} />
             <span style={{ flex: 1, fontSize: 17, fontWeight: 800 }}>Automatic WhatsApp messages {cfg.enabled ? 'ON' : 'OFF'}</span>
           </label>
-          <div style={{ fontSize: 13, color: C.mut }}>{botLine}</div>
+          <div style={{ fontSize: 13, color: bot && !bot.running ? C.red : C.mut, fontWeight: bot && !bot.running ? 700 : 400 }}>{botLine}</div>
         </div>
         <div style={card}>
           {toggle('reminders', 'Due reminders — 3 days before, on the day, 3 days late', 'قسط کی یاد دہانی')}
@@ -92,7 +90,7 @@ export class Automation extends React.Component {
         </div>
         <div style={card}>
           <div style={{ fontWeight: 800, marginBottom: 4 }}>Today's messages (preview)</div>
-          <div style={{ fontSize: 12, color: C.mut, marginBottom: 10 }}>What a run today would send with these settings. Ones already sent are skipped by the bot.</div>
+          <div style={{ fontSize: 12, color: C.mut, marginBottom: 10 }}>What today's messages would be with these settings. This is only a preview.</div>
           {!preview ? 'Loading…' : !preview.messages.length ? <div style={{ color: C.mut }}>Nothing due today.</div> : (
             <>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>

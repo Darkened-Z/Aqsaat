@@ -1,6 +1,7 @@
 import { supabaseAdmin, SHOP_ID } from '../../lib/serverAuth';
 import { requireModule } from '../../lib/staff';
 import { pkToday } from '../../lib/recovery';
+import { shopNameOf, udharText } from '../../lib/waAutomation';
 const wa = require('../../lib/whatsapp');
 
 export default async function handler(req, res) {
@@ -36,7 +37,6 @@ export default async function handler(req, res) {
     }
   });
 
-  const fmtPKR = n => 'Rs ' + Math.round(n).toLocaleString('en-PK');
   const results = [];
   const targets = req.body.targets || 'auto';
 
@@ -63,13 +63,7 @@ export default async function handler(req, res) {
   }
 
   for (const person of toRemind) {
-    const message = `Assalam-o-Alaikum ${person.name},\n\n` +
-      `Yaddhani / Reminder:\n` +
-      `Aap per ${fmtPKR(person.balance)} baqaya hain.\n\n` +
-      person.pending.slice(0, 5).map(e =>
-        `• ${e.note || 'Amount'}: ${fmtPKR(e.amount)}${e.dueDate ? ' (due: ' + e.dueDate + ')' : ''}`
-      ).join('\n') +
-      `\n\nBara-e-karam jaldi ada karen.\nShukriya! 🙏`;
+    const message = udharText({ shopName: shopNameOf(settings), name: person.name, balance: person.balance });
 
     const result = await wa.sendMessage(person.phone, message);
     results.push({ name: person.name, phone: person.phone, ...result });
