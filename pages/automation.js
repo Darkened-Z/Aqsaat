@@ -121,7 +121,13 @@ export class Automation extends React.Component {
               : <button onClick={this.newCode} style={{ border: '1px solid ' + C.line, background: '#fff', borderRadius: 8, padding: '3px 10px', fontWeight: 700, cursor: 'pointer' }}>Make a setup code</button>}</li>
             <li>Scan the QR code that shows here. After that it starts by itself whenever the PC is on.</li>
           </ol>
-          <div style={{ fontSize: 12, color: C.mut, marginTop: 8 }}>Set the PC not to sleep while the shop is open. Messages wait while it is off.</div>
+          <div style={{ fontSize: 12, color: C.mut, marginTop: 8 }}>Set the PC not to sleep while the shop is open. The bot updates itself.</div>
+          {bot && bot.info ? (
+            <details style={{ marginTop: 10, fontSize: 12, color: C.mut }}>
+              <summary style={{ cursor: 'pointer', fontWeight: 700 }}>Bot version {bot.info.version || 'unknown'}, latest log</summary>
+              <pre style={{ whiteSpace: 'pre-wrap', fontSize: 11, background: C.bg, padding: 10, borderRadius: 10, margin: '6px 0 0' }}>{bot.info.log.join('\n')}</pre>
+            </details>
+          ) : null}
         </div>
         {this.state.log.length ? (
           <div style={card}>

@@ -1,15 +1,13 @@
 // Aqsaat WhatsApp bot for the shop PC. It asks the site what to send, sends it, and
-// reports back. It holds no customer data and no database key.
+// reports back. It holds no customer data and no database key. launcher.js starts it
+// and replaces it when a new version is on the site.
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
 const POLL_MS = 30000;
 const QR_POLL_MS = 8000;
 const GAP_MS = 8000;          // a steady, human pace between messages
-const LOCK_PORT = 47813;
-const ALREADY_RUNNING = 3;    // run.cmd stops its loop on this
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 function browserPath() {
@@ -27,7 +25,7 @@ function closeLeftovers(session) {
   } catch (e) { /* nothing left to close */ }
 }
 
-function createBot({ call, client, log = () => {}, gap = GAP_MS }) {
+function createBot({ call, client, log = () => {}, gap = GAP_MS, info = () => undefined }) {
   const st = { status: 'starting', qr: null, results: [] };
   client.on('qr', qr => { if (st.status !== 'qr') log('Waiting for the QR scan'); st.status = 'qr'; st.qr = qr; });
   client.on('ready', () => { st.status = 'ready'; st.qr = null; log('WhatsApp connected'); });
@@ -44,7 +42,7 @@ function createBot({ call, client, log = () => {}, gap = GAP_MS }) {
 
   async function step() {
     const results = st.results;
-    const r = await call({ status: st.status, qr: st.qr, results });
+    const r = await call({ status: st.status, qr: st.qr, results, info: info() });
     st.results = st.results.slice(results.length);
     if (r.logout) { log('Unlinked from the site'); await client.logout(); return 'restart'; }
     for (const m of r.messages || []) {
@@ -59,13 +57,12 @@ function createBot({ call, client, log = () => {}, gap = GAP_MS }) {
 }
 
 async function main() {
-  const dir = __dirname;
+  const dir = process.env.AQSAAT_DIR || __dirname;
+  const version = process.env.AQSAAT_VERSION || '';
   const logFile = path.join(dir, 'bot.log');
-  if (fs.existsSync(logFile) && fs.statSync(logFile).size > 1e6) fs.renameSync(logFile, logFile + '.old');
   const log = t => { const line = `${new Date().toLocaleString('en-GB')}  ${t}`; console.log(line); fs.appendFileSync(logFile, line + '\n'); };
-
-  await new Promise(ok => net.createServer().once('error', () => { log('Already running'); process.exit(ALREADY_RUNNING); }).listen(LOCK_PORT, '127.0.0.1', ok));
-  fs.writeFileSync(path.join(dir, 'bot.pid'), String(process.pid));
+  // The last log lines go to the site, so a problem can be seen without going to the PC.
+  const info = () => { try { return { version, log: fs.readFileSync(logFile, 'utf8').trim().split('\n').slice(-20) }; } catch (e) { return { version, log: [] }; } };
 
   const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
   const call = async body => {
@@ -89,20 +86,28 @@ async function main() {
   client.on('auth_failure', why => { log('WhatsApp login failed: ' + why); process.exit(1); });
   process.on('unhandledRejection', e => { log('Error: ' + (e && e.message)); process.exit(1); });
 
-  const bot = createBot({ call, client, log });
+  const bot = createBot({ call, client, log, info });
+  let stopping = false;
+  const quit = async () => { await Promise.race([client.destroy().catch(() => {}), wait(10000)]); process.exit(0); };
+  process.on('message', m => { if (m === 'stop') stopping = true; });
+  process.on('disconnect', () => process.exit(0));
   const started = Date.now();
   client.initialize().catch(e => { log('Could not start WhatsApp: ' + e.message); process.exit(1); });
-  log('Bot started');
+  log('Bot started' + (version && ', version ' + version));
   for (;;) {
     let next = 'wait';
-    try { next = await bot.step(); } catch (e) { log('Site not reachable: ' + e.message); }
+    try {
+      next = await bot.step();
+      if (bot.st.status !== 'starting' && process.send) process.send('healthy');
+    } catch (e) { log('Site not reachable: ' + e.message); }
+    if (stopping && next !== 'again' && next !== 'restart') await quit();
     if (next === 'restart') { fs.rmSync(linked, { force: true }); process.exit(1); }
     if (bot.st.status === 'starting' && Date.now() - started > 5 * 60000) {
       if (client.pupPage && client.pupPage.url().includes('/login')) fs.rmSync(linked, { force: true });
       log('WhatsApp did not load, starting again');
       process.exit(1);
     }
-    if (next !== 'again') await wait(bot.st.status === 'ready' ? POLL_MS : QR_POLL_MS);
+    if (next !== 'again') for (let t = bot.st.status === 'ready' ? POLL_MS : QR_POLL_MS; t > 0 && !stopping; t -= 1000) await wait(1000);
   }
 }
 

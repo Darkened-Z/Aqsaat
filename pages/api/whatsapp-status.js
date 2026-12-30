@@ -12,7 +12,7 @@ export default async function handler(req, res) {
       if (!me) return res.status(401).json({ error: 'Not signed in or no access' });
       const s = await botStatus();
       const qr = s.qr && CONTROL.some(k => me.modules.includes(k)) ? await QRCode.toDataURL(s.qr, { width: 264, margin: 2 }) : null;
-      return res.json({ ...s, qr });
+      return res.json({ ...s, qr, info: me.modules.includes('automation') ? s.info : null });
     }
     if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
     const { action } = req.body || {};

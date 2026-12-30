@@ -1,5 +1,5 @@
-# Puts the Aqsaat WhatsApp bot on this PC and starts it with Windows. Run it again to
-# update the bot or change the setup code; the WhatsApp link is kept.
+# Puts the Aqsaat WhatsApp bot on this PC and starts it with Windows. The bot updates
+# itself after that. Run it again only to change the setup code; the link is kept.
 param(
   [string]$Site = 'https://aqsaat.vercel.app',
   [string]$Dir = (Join-Path $env:USERPROFILE 'AqsaatWhatsApp'),
@@ -17,7 +17,7 @@ function Stop-Bot {
   Set-Content (Join-Path $Dir 'stop') '1'
   if (Test-Path $pidFile) {
     $p = Get-Process -Id ([int](Get-Content $pidFile)) -ErrorAction SilentlyContinue
-    if ($p -and $p.Path -and $p.Path.StartsWith($Dir)) { Stop-Process -Id $p.Id -Force; Start-Sleep 2 }
+    if ($p -and $p.Path -and $p.Path.StartsWith($Dir)) { & "$env:SystemRoot\System32\taskkill.exe" /PID $p.Id /T /F | Out-Null; Start-Sleep 2 }
     Remove-Item $pidFile -Force
   }
 }
@@ -55,20 +55,18 @@ try {
   }
 
   Write-Host ' 2 of 3  Downloading the bot...'
-  foreach ($f in 'bot.js', 'package.json', 'package-lock.json') { Invoke-WebRequest -UseBasicParsing "$Site/bot/$f" -OutFile (Join-Path $Dir $f) }
-  $env:PATH = "$node;$env:PATH"
-  $env:PUPPETEER_SKIP_DOWNLOAD = '1'
-  Push-Location $Dir
+  Invoke-WebRequest -UseBasicParsing "$Site/bot/launcher.js" -OutFile (Join-Path $Dir 'launcher.js')
+  # Left by the first setup, before the bot had its own version folders.
+  foreach ($f in 'bot.js', 'package.json', 'package-lock.json', 'node_modules') { $old = Join-Path $Dir $f; if (Test-Path $old) { Remove-Item $old -Recurse -Force } }
   $ErrorActionPreference = 'Continue'
-  & (Join-Path $node 'npm.cmd') ci --no-audit --no-fund --loglevel=error
+  & (Join-Path $node 'node.exe') (Join-Path $Dir 'launcher.js') --install
   $ok = $LASTEXITCODE -eq 0
   $ErrorActionPreference = 'Stop'
-  Pop-Location
   if (-not $ok) { throw 'The bot files did not download fully. Check the internet and run the setup again.' }
 
   Write-Host ' 3 of 3  Turning on start with Windows...'
   # Starts the bot again whenever it stops, until the setup asks it to stop.
-  $run = "@echo off`r`ncd /d `"%~dp0`"`r`n:again`r`nif exist stop exit /b`r`n`"%~dp0node-$nodeVersion-win-x64\node.exe`" bot.js`r`nif %errorlevel%==3 exit /b`r`nping -n 16 127.0.0.1 >nul`r`ngoto again`r`n"
+  $run = "@echo off`r`ncd /d `"%~dp0`"`r`n:again`r`nif exist stop exit /b`r`n`"%~dp0node-$nodeVersion-win-x64\node.exe`" launcher.js`r`nif %errorlevel%==3 exit /b`r`nping -n 16 127.0.0.1 >nul`r`ngoto again`r`n"
   [IO.File]::WriteAllText((Join-Path $Dir 'run.cmd'), $run, [Text.Encoding]::ASCII)
   $vbs = "Set fso = CreateObject(`"Scripting.FileSystemObject`")`r`nCreateObject(`"WScript.Shell`").Run `"`"`"`" & fso.GetParentFolderName(WScript.ScriptFullName) & `"\run.cmd`"`"`", 0`r`n"
   $vbsFile = Join-Path $Dir 'start.vbs'

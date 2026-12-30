@@ -107,6 +107,15 @@ function setShop(plans, waAuto = {}) {
       assert.equal(got, 60);
       let next = 0; for (let m = 0; m < 60; m++) { const r = await poll(t, ready(), pk('2027-01-09', 11, m)); next += r.messages.length; } assert.equal(next, 30);
     },
+    async 'the version and log are kept, and a late check-in cannot undo the sent list'() {
+      const t = await token(); setShop([plan(1)]); const late = await lib.botByToken(t);
+      const info = { version: 'v1', log: ['hello'] };
+      assert.equal((await poll(t, { ...ready(), info }, pk('2027-01-10'))).messages.length, 1);
+      assert.equal(db.wa_bot[0].state.info.version, 'v1'); assert.ok(db.wa_bot[0].state.sent['due0:pl_1:1:2027-01-10']);
+      await lib.poll(late, { status: 'qr', info: { version: 'v0', log: [] } }, pk('2027-01-10', 11, 1));
+      assert.ok(db.wa_bot[0].state.sent['due0:pl_1:1:2027-01-10']); assert.equal(db.wa_bot[0].state.info.version, 'v1');
+      assert.equal((await lib.botStatus(pk('2027-01-10', 11, 1))).status, 'qr');
+    },
     async 'if queueing fails the message is lost, never doubled'() {
       const t = await token(); setShop([plan(1)]); failInsert = true;
       await assert.rejects(poll(t, ready(), pk('2027-01-10'))); failInsert = false;
