@@ -25,17 +25,34 @@ function closeLeftovers(session) {
   } catch (e) { /* nothing left to close */ }
 }
 
-function createBot({ call, client, log = () => {}, gap = GAP_MS, info = () => undefined }) {
+function createBot({ call, client, log = () => {}, gap = GAP_MS, ackMs = 60000, info = () => undefined }) {
   const st = { status: 'starting', qr: null, results: [] };
   client.on('qr', qr => { if (st.status !== 'qr') log('Waiting for the QR scan'); st.status = 'qr'; st.qr = qr; });
   client.on('ready', () => { st.status = 'ready'; st.qr = null; log('WhatsApp connected'); });
+
+  // WhatsApp's ticks: 0 waiting, 1 accepted by WhatsApp, 2 on the customer's phone, -1 refused.
+  const ours = new Map();
+  client.on('message_ack', (msg, ack) => {
+    const o = ours.get(msg.id._serialized);
+    if (!o) return;
+    o.ack = ack < 0 ? ack : Math.max(o.ack, ack);
+    if (o.ack >= 2 && !o.told) { o.told = true; st.results = [...st.results, { id: o.id, delivered: true }]; log(`Message ${o.id}: delivered`); }
+  });
 
   async function send(m) {
     if (st.status !== 'ready') return { id: m.id, retry: true };
     try {
       const to = await client.getNumberId(m.phone);
       if (!to) return { id: m.id, ok: false, error: 'This number is not on WhatsApp' };
-      await client.sendMessage(to._serialized, m.text);
+      const msg = await client.sendMessage(to._serialized, m.text);
+      if (!msg) return { id: m.id, ok: false, error: 'WhatsApp did not open the chat' };
+      // The call above returns before the message has left this PC.
+      const o = { id: m.id, ack: msg.ack || 0, told: false };
+      ours.set(msg.id._serialized, o);
+      if (ours.size > 300) ours.delete(ours.keys().next().value);
+      for (const end = Date.now() + ackMs; o.ack === 0 && Date.now() < end;) await wait(Math.min(500, ackMs));
+      if (o.ack < 0) return { id: m.id, ok: false, error: 'WhatsApp refused the message' };
+      if (o.ack === 0) return { id: m.id, unconfirmed: true, error: 'WhatsApp did not confirm it' };
       return { id: m.id, ok: true };
     } catch (e) { return { id: m.id, ok: false, error: e.message }; }
   }
@@ -49,7 +66,7 @@ function createBot({ call, client, log = () => {}, gap = GAP_MS, info = () => un
       await wait(gap);
       const x = await send(m);
       st.results = [...st.results, x];
-      log(`Message ${m.id}: ${x.ok ? 'sent' : x.retry ? 'put back' : 'failed, ' + x.error}`);
+      log(`Message ${m.id}: ${x.ok ? 'sent' : x.retry ? 'put back' : x.unconfirmed ? x.error : 'failed, ' + x.error}`);
     }
     return st.results.length ? 'again' : 'wait';
   }
