@@ -135,7 +135,7 @@ function setShop(plans, waAuto = {}) {
     },
     async 'the bot sends, reports, and handles bad numbers, a lost link and a dead site'() {
       const on = {}; const out = []; let online = true;
-      const client = { on: (e, f) => { on[e] = f; }, getNumberId: async p => (p.endsWith('2') ? null : { _serialized: p + '@c.us' }), sendMessage: async (to, x) => { out.push([to, x]); }, logout: async () => out.push('logout') };
+      const client = { on: (e, f) => { on[e] = f; }, getNumberId: async p => (p.endsWith('2') ? null : { _serialized: p + '@c.us' }), sendMessage: async (to, x) => { out.push([to, x]); return { ack: 1, id: { _serialized: 'm' } }; }, logout: async () => out.push('logout') };
       const calls = []; let reply = { messages: [] };
       const bot = createBot({ client, gap: 0, call: async b => { if (!online) throw new Error('down'); calls.push(structuredClone(b)); const r = reply; reply = { messages: [] }; return r; } });
       on.qr('Q'); await bot.step(); assert.equal(calls[0].status, 'qr'); assert.equal(calls[0].qr, 'Q');
@@ -146,6 +146,19 @@ function setShop(plans, waAuto = {}) {
       await bot.step(); assert.deepEqual(calls.at(-1).results, []);
       bot.st.status = 'starting'; reply = { messages: [{ id: 3, phone: '1', text: 'c' }] }; await bot.step(); assert.deepEqual(bot.st.results, [{ id: 3, retry: true }]);
       reply = { logout: true }; assert.equal(await bot.step(), 'restart'); assert.equal(out.at(-1), 'logout');
+    },
+    async 'sent means WhatsApp accepted it, and delivery is reported after'() {
+      const on = {}; let n = 0; const calls = []; let reply = { messages: [] };
+      const client = { on: (e, f) => { on[e] = f; }, getNumberId: async p => ({ _serialized: p }), sendMessage: async to => { const id = { _serialized: 'w' + ++n }; if (to !== 'none') setTimeout(() => on.message_ack({ id }, to === 'bad' ? -1 : 1), 20); return { ack: 0, id }; } };
+      const bot = createBot({ client, gap: 0, ackMs: 300, call: async b => { calls.push(structuredClone(b)); const r = reply; reply = { messages: [] }; return r; } });
+      on.ready(); reply = { messages: [{ id: 1, phone: 'good' }, { id: 2, phone: 'none' }, { id: 3, phone: 'bad' }] }; await bot.step(); await bot.step();
+      assert.deepEqual(calls.at(-1).results.map(r => (r.ok ? 'ok' : r.unconfirmed ? 'unconfirmed' : 'failed')), ['ok', 'unconfirmed', 'failed']);
+      on.message_ack({ id: { _serialized: 'w1' } }, 2); on.message_ack({ id: { _serialized: 'w1' } }, 3); on.message_ack({ id: { _serialized: 'other' } }, 2); await bot.step();
+      assert.deepEqual(calls.at(-1).results, [{ id: 1, delivered: true }]);
+      const t = await token(); setShop([plan(1)]); const r = await poll(t, ready(), pk('2027-01-10')); const id = r.messages[0].id;
+      await poll(t, ready([{ id, unconfirmed: true, error: 'x' }]), pk('2027-01-10', 11, 1)); assert.equal(by('unknown'), 1);
+      await poll(t, ready([{ id, delivered: true }]), pk('2027-01-10', 11, 2)); assert.equal(by('delivered'), 1);
+      await poll(t, ready([{ id, ok: true }]), pk('2027-01-10', 11, 3)); assert.equal(by('delivered'), 1);
     },
   };
   let bad = 0;
