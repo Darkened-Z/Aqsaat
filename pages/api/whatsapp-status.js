@@ -1,5 +1,5 @@
 import { whoAmI, requireModule, requireRole } from '../../lib/staff';
-import { askLogout, botStatus, newToken, recent } from '../../lib/waBot';
+import { askLogout, botStatus, monthlyUsage, newToken, recent } from '../../lib/waBot';
 const QRCode = require('qrcode');
 
 // The QR links the shop's WhatsApp to a new device, so only these logins get it.
@@ -23,6 +23,10 @@ export default async function handler(req, res) {
     if (action === 'log') {
       if (!(await requireModule(req, res, 'automation'))) return;
       return res.json({ ok: true, messages: await recent() });
+    }
+    if (action === 'usage') {
+      if (!(await requireModule(req, res, 'automation'))) return;
+      return res.json({ ok: true, ...(await monthlyUsage()) });
     }
     if (action === 'disconnect') {
       if (!(await requireModule(req, res, CONTROL))) return;
