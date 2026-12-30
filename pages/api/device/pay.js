@@ -1,4 +1,5 @@
 import { requireModule } from '../../../lib/staff';
+import { bookDay } from '../../../lib/closing';
 import { pkToday } from '../../../lib/recovery';
 import { updateShopData } from '../../../lib/shopData';
 import { pokeDevices } from '../../../lib/fcm';
@@ -24,7 +25,7 @@ export default async function handler(req, res) {
     const si = sched.findIndex(s => s && s.n === n);
     if (si < 0) { result = 'no-inst'; return null; }
     if (sched[si].paid) { result = 'already'; return null; }
-    const today = pkToday();
+    const today = bookDay((data.settings || {}).closings, pkToday());
     const accounts = ((data.settings && data.settings.accounts) || []).filter(a => a && !a._deleted);
     const accId = (accounts.find(a => a.id === plan.accountId) || accounts[0] || { id: 'acc_cash' }).id;
     sched[si] = { ...sched[si], paid: true, paidDate: today, amountPaid: sched[si].amount, accountId: accId, status: 'paid' };
