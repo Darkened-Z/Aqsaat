@@ -62,7 +62,7 @@ async function main() {
   const logFile = path.join(dir, 'bot.log');
   const log = t => { const line = `${new Date().toLocaleString('en-GB')}  ${t}`; console.log(line); fs.appendFileSync(logFile, line + '\n'); };
   // The last log lines go to the site, so a problem can be seen without going to the PC.
-  const info = () => { try { return { version, log: fs.readFileSync(logFile, 'utf8').trim().split('\n').slice(-20) }; } catch (e) { return { version, log: [] }; } };
+  const info = () => { const number = (client.info && client.info.wid && client.info.wid.user) || ''; try { return { version, number, log: fs.readFileSync(logFile, 'utf8').trim().split('\n').slice(-20) }; } catch (e) { return { version, number, log: [] }; } };
 
   const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
   const call = async body => {

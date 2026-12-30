@@ -73,7 +73,7 @@ export class Automation extends React.Component {
     const st = bot && bot.status;
     const [botLine, botColor] = !bot ? ['Checking…', C.mut]
       : st === 'error' ? [bot.message, C.red]
-      : st === 'ready' ? ['WhatsApp is connected on the shop PC.' + (cfg.enabled ? '' : ' Automatic messages are off, so only the Auto buttons send.'), C.green]
+      : st === 'ready' ? ['WhatsApp is connected on the shop PC' + (bot.info && bot.info.number ? ', sending from +' + bot.info.number : '') + '.' + (cfg.enabled ? '' : ' Automatic messages are off, so only the Auto buttons send.'), C.green]
       : st === 'qr' ? ['Scan the QR code below with the shop phone.', C.amber]
       : st === 'starting' ? ['The shop PC is starting WhatsApp…', C.amber]
       : st === 'offline' ? [`The shop PC is off or has no internet, so nothing is being sent. Last seen ${ago(bot.seenAt)}.`, C.red]
