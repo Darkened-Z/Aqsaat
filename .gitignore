@@ -11,3 +11,4 @@ supabase/.temp/
 .claude/
 !.env.example
 .wa-automation.json
+public/bot/version.json

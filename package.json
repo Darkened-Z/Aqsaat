@@ -4,9 +4,10 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "prebuild": "node scripts/bot-version.js",
     "build": "next build",
     "start": "next start",
-    "test:wa": "node scripts/test-wa-messages.js && node scripts/test-wa-bot.js"
+    "test:wa": "node scripts/test-wa-messages.js && node scripts/test-wa-bot.js && node scripts/test-wa-launcher.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.110.8",
