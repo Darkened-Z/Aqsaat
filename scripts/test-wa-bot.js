@@ -116,6 +116,14 @@ function setShop(plans, waAuto = {}) {
       assert.ok(db.wa_bot[0].state.sent['due0:pl_1:1:2027-01-10']); assert.equal(db.wa_bot[0].state.info.version, 'v1');
       assert.equal((await lib.botStatus(pk('2027-01-10', 11, 1))).status, 'qr');
     },
+    async 'accepted messages are counted by Pakistan month, and in all'() {
+      await token(); const add = (at, status) => db.wa_messages.push({ id: ++seq, shop_id: 'aqsat-main', status, created_at: new Date(at).toISOString() });
+      assert.deepEqual(await lib.monthlyUsage(pk('2027-02-15')), { total: 0, months: [{ month: '2027-02', count: 0 }] });
+      add(pk('2026-12-31', 23, 59), 'sent'); add(pk('2027-02-01', 0, 1), 'delivered'); add(pk('2027-02-10'), 'sent');
+      ['failed', 'expired', 'cancelled', 'queued', 'unknown'].forEach(s => add(pk('2027-02-10'), s));
+      assert.deepEqual(await lib.monthlyUsage(pk('2027-02-15')), { total: 3, months: [{ month: '2027-02', count: 2 }, { month: '2027-01', count: 0 }, { month: '2026-12', count: 1 }] });
+      const later = await lib.monthlyUsage(pk('2029-02-15')); assert.equal(later.months.length, 12); assert.equal(later.total, 3);
+    },
     async 'if queueing fails the message is lost, never doubled'() {
       const t = await token(); setShop([plan(1)]); failInsert = true;
       await assert.rejects(poll(t, ready(), pk('2027-01-10'))); failInsert = false;

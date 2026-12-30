@@ -5,10 +5,16 @@ import { buildQueue } from '../lib/waAutomation';
 
 const KINDS = { receipt: 'Receipt', due3: 'Due in 3 days', due0: 'Due today', late3: '3 days late', monthly: 'Monthly statement', owner: 'Owner summary', udhar: 'Udhar reminder', manual: 'Sent by hand' };
 const STATES = { queued: 'Waiting', sending: 'Sending', sent: 'Sent', delivered: 'Delivered', failed: 'Failed', unknown: 'Not confirmed', expired: 'Too old, skipped', cancelled: 'Cancelled' };
+// What Meta's official API would charge: its Pakistan utility rate from 2026-10-01, a
+// 280 rupee dollar, then 0.5% income tax, 4% bank fee with 16% tax on it, 16% Punjab tax.
+const API_RS = 0.015 * 280;
+const API_TAX = 1 + 0.005 + 0.04 * 1.16 + 0.16;
+const rs = n => 'Rs ' + Math.round(n).toLocaleString('en-US');
+const monthName = ym => new Date(ym + '-01T00:00:00Z').toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const ago = iso => { const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago'; };
 
 export class Automation extends React.Component {
-  state = { cfg: null, saving: false, msg: '', bot: null, log: [], code: '', copied: false, preview: null, open: null };
+  state = { cfg: null, saving: false, msg: '', bot: null, log: [], usage: null, code: '', copied: false, preview: null, open: null };
 
   componentDidMount() {
     this.load(); this.checkBot();
@@ -21,6 +27,7 @@ export class Automation extends React.Component {
       const bot = await this.props.api('/api/whatsapp-status');
       this.setState({ bot });
       this.tick = (this.tick || 0) + 1;
+      if (this.tick % 60 === 1) this.setState({ usage: await this.props.api('/api/whatsapp-status', { method: 'POST', body: { action: 'usage' } }) });
       if (bot.setUp && this.tick % 6 === 1) this.setState({ log: (await this.props.api('/api/whatsapp-status', { method: 'POST', body: { action: 'log' } })).messages });
     } catch (e) { this.setState({ bot: { status: 'error', message: e.message } }); }
   };
@@ -60,7 +67,7 @@ export class Automation extends React.Component {
   };
 
   render() {
-    const { cfg, bot, preview } = this.state;
+    const { cfg, bot, preview, usage } = this.state;
     if (!cfg) return <div style={{ color: C.mut }}>{this.state.msg || 'Loading…'}</div>;
     const card = { background: '#fff', border: '1px solid ' + C.line, borderRadius: 16, padding: 16, marginBottom: 14 };
     const row = { display: 'flex', alignItems: 'center', gap: 10, padding: '10px 0', borderBottom: '1px solid ' + C.line };
@@ -129,6 +136,31 @@ export class Automation extends React.Component {
             </details>
           ) : null}
         </div>
+        {usage ? (
+          <div style={card}>
+            <div style={{ fontWeight: 800 }}>Cost on Meta's official API (estimate)</div>
+            <div style={{ fontSize: 12, color: C.mut, margin: '2px 0 12px' }}>Nobody has to pay this. The shop PC sends for free. This is what the same messages would cost on the paid API.</div>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+              {[['This month', usage.months[0].count], ['Total so far', usage.total]].map(([label, n]) => (
+                <div key={label} style={{ flex: '1 1 150px', background: C.soft, borderRadius: 12, padding: 12 }}>
+                  <div style={{ fontSize: 12, color: C.mut, fontWeight: 700 }}>{label}</div>
+                  <div style={{ fontSize: 22, fontWeight: 800, color: C.green }}>{rs(n * API_RS * API_TAX)}</div>
+                  <div style={{ fontSize: 12, color: C.mut }}>{n.toLocaleString('en-US')} {n === 1 ? 'message' : 'messages'}</div>
+                </div>
+              ))}
+            </div>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+              <thead><tr style={{ color: C.mut, fontSize: 12 }}>{['Month', 'Messages', 'Before tax', 'With taxes'].map((h, i) => <th key={h} style={{ textAlign: i ? 'right' : 'left', padding: '6px 0' }}>{h}</th>)}</tr></thead>
+              <tbody>{usage.months.map(m => (
+                <tr key={m.month} style={{ borderTop: '1px solid ' + C.line }}>
+                  <td style={{ padding: '8px 0', fontWeight: 700 }}>{monthName(m.month)}</td>
+                  {[m.count.toLocaleString('en-US'), rs(m.count * API_RS), rs(m.count * API_RS * API_TAX)].map((v, i) => <td key={i} style={{ textAlign: 'right', fontWeight: i === 2 ? 700 : 400 }}>{v}</td>)}
+                </tr>
+              ))}</tbody>
+            </table>
+            <div style={{ fontSize: 12, color: C.mut, marginTop: 8 }}>About Rs {API_RS.toFixed(2)} a message, or Rs {(API_RS * API_TAX).toFixed(2)} with bank fee and taxes, at Rs 280 per dollar. The taxes are a high estimate.</div>
+          </div>
+        ) : null}
         {this.state.log.length ? (
           <div style={card}>
             <div style={{ fontWeight: 800, marginBottom: 6 }}>Latest messages</div>
