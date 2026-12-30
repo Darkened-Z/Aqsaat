@@ -8,6 +8,7 @@ import dynamic from 'next/dynamic';
 import { pkDate, shopNameOf, reminderText, udharText } from '../lib/waAutomation';
 
 const panelLoading = () => <div style={{ padding: 30, color: '#7a7663' }}>Loading…</div>;
+import { bookDay, closedOn } from '../lib/closing';
 import SafeTag, { isLockable } from '../lib/ui/SafeTag';
 const ClosingPanel = dynamic(() => import('../lib/ui/Closing'), { ssr: false, loading: panelLoading });
 const DevicesPanel = dynamic(() => import('./devices'), { ssr: false, loading: panelLoading });
@@ -855,6 +856,23 @@ export default class App extends React.Component {
     const d = new Date();
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   }
+  // The date a new entry is booked on. Once this month is closed that is the first
+  // day after it, so nothing lands in a closed month.
+  bookDate() { return bookDay((this.state.settings || {}).closings, this.todayStr()); }
+  _closedNote() {
+    const d = this.bookDate(), p = d !== this.todayStr() && closedOn(this.state.settings.closings, this.todayStr());
+    if (!p) return null;
+    return this.h('div', { role: 'status', style: { background: '#fdf2d9', border: '1px solid #f0e0b0', color: '#7a5100', borderRadius: 10, padding: '8px 12px', fontSize: 12.5, fontWeight: 600, marginBottom: 14 } },
+      p.label + ' is closed. This goes to ' + this.fmtDate(d) + '.',
+      this.h('div', { className: 'ur', lang: 'ur', dir: 'rtl', style: { fontWeight: 400 } }, 'یہ حساب بند ہو چکا ہے۔ نیا اندراج ' + this.fmtDate(d) + ' میں جائے گا۔'));
+  }
+  // The date to save, moved out of a closed period; null when the user says no.
+  _openDate(date, was) {
+    const d = bookDay((this.state.settings || {}).closings, date);
+    if (d === date || date === was) return date;
+    const label = closedOn(this.state.settings.closings, date).label;
+    return confirm(label + ' is closed. Save this on ' + this.fmtDate(d) + ' instead?\n\nیہ حساب بند ہو چکا ہے۔ کیا یہ اندراج ' + this.fmtDate(d) + ' میں محفوظ کریں؟') ? d : null;
+  }
   _localDateStr(d) {
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   }
@@ -1070,7 +1088,7 @@ export default class App extends React.Component {
       const dateStr = pfx + '-' + String(targetDay).padStart(2, '0');
       const txId = 'le_rec_' + r.id + '_' + pfx;
       if (ledger.some(le => le.id === txId)) return { ...r, lastAdded: pfx };
-      ledger.unshift({ id: txId, type: r.type, amount: r.amount, accountId: r.accountId, category: r.category, note: r.note || '(recurring)', date: dateStr });
+      ledger.unshift({ id: txId, type: r.type, amount: r.amount, accountId: r.accountId, category: r.category, note: r.note || '(recurring)', date: bookDay(this.state.settings.closings, dateStr) });
       added++;
       return { ...r, lastAdded: pfx };
     });
@@ -1124,7 +1142,7 @@ export default class App extends React.Component {
     } else {
       const now = new Date();
       const nowTime = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
-      this.setState({ udpiModal: { open: true, editId: null, direction: 'lent', amount: '', person: prefillPerson || '', accountId: accs.length > 0 ? accs[0].id : '', note: '', date: this.todayStr(), time: nowTime, dueDate: '', category: '', photo: null } });
+      this.setState({ udpiModal: { open: true, editId: null, direction: 'lent', amount: '', person: prefillPerson || '', accountId: accs.length > 0 ? accs[0].id : '', note: '', date: this.bookDate(), time: nowTime, dueDate: '', category: '', photo: null } });
     }
   };
   closeUdpiModal = () => this.setState({ udpiModal: { ...this.state.udpiModal, open: false } });
@@ -1135,6 +1153,9 @@ export default class App extends React.Component {
     if (!amount || amount <= 0) { alert('Enter a valid amount'); return; }
     if (!m.person.trim()) { alert('Enter person name / نام درج کریں'); return; }
     if (!m.accountId) { alert('Select an account'); return; }
+    const date = this._openDate(m.date, m.editId && ((this.state.udpiEntries || []).find(x => x.id === m.editId) || {}).date);
+    if (!date) return;
+    m = { ...m, date };
     // Wait for the photo's link: saving the picture itself makes every sync heavier.
     if (String(m.photo || '').startsWith('data:')) {
       this._udpiSaving = true;
@@ -1178,11 +1199,11 @@ export default class App extends React.Component {
       if (returnAmt > remaining) { alert('Only ' + this.fmtPKR(remaining) + ' is left on this entry.\nاس اندراج میں صرف ' + this.fmtPKR(remaining) + ' باقی ہے۔'); return; }
       const newReturnedAmount = Math.min((u.returnedAmount || 0) + returnAmt, u.amount);
       const fullyReturned = newReturnedAmount >= u.amount;
-      const partialReturns = [...(u.partialReturns || []), { amount: returnAmt, date: this.todayStr(), id: 'pr_' + Date.now().toString(36) }];
-      const udpiEntries = (this.state.udpiEntries || []).map(x => x.id === id ? { ...x, returnedAmount: newReturnedAmount, returned: fullyReturned, returnedDate: fullyReturned ? this.todayStr() : '', partialReturns } : x);
+      const partialReturns = [...(u.partialReturns || []), { amount: returnAmt, date: this.bookDate(), id: 'pr_' + Date.now().toString(36) }];
+      const udpiEntries = (this.state.udpiEntries || []).map(x => x.id === id ? { ...x, returnedAmount: newReturnedAmount, returned: fullyReturned, returnedDate: fullyReturned ? this.bookDate() : '', partialReturns } : x);
       const ledger = [...(this.state.ledger || [])];
       const returnType = u.direction === 'lent' ? 'income' : 'expense';
-      ledger.unshift({ id: 'le_' + Date.now().toString(36), type: returnType, amount: returnAmt, accountId: u.accountId, category: 'Udhar Return', note: (u.direction === 'lent' ? 'Got back' : 'Paid back') + ' — ' + u.person + (fullyReturned ? ' (settled)' : ''), date: this.todayStr(), udpiRef: id });
+      ledger.unshift({ id: 'le_' + Date.now().toString(36), type: returnType, amount: returnAmt, accountId: u.accountId, category: 'Udhar Return', note: (u.direction === 'lent' ? 'Got back' : 'Paid back') + ' — ' + u.person + (fullyReturned ? ' (settled)' : ''), date: this.bookDate(), udpiRef: id });
       this.setState({ udpiEntries, ledger });
     });
   };
@@ -1893,10 +1914,10 @@ export default class App extends React.Component {
     const net = Math.max(0, amount - advance);
     const s = this.activeStaff().find(x => x.id === m.staffId);
     if (!s) return;
-    const payment = { id: 'sp_' + Date.now().toString(36), month: m.month, gross: amount, advance, net, date: this.todayStr(), accountId: m.accountId, note: m.note };
+    const payment = { id: 'sp_' + Date.now().toString(36), month: m.month, gross: amount, advance, net, date: this.bookDate(), accountId: m.accountId, note: m.note };
     const staff = (this.state.staff || []).map(st => st.id === m.staffId ? { ...st, salaryPayments: [...(st.salaryPayments || []), payment] } : st);
     const ledger = [...(this.state.ledger || [])];
-    ledger.unshift({ id: 'le_' + Date.now().toString(36), type: 'expense', amount: net, accountId: m.accountId, category: 'Salary', note: s.name + ' — ' + m.month + (advance > 0 ? ' (advance: ' + this.fmtPKR(advance) + ')' : ''), date: this.todayStr() });
+    ledger.unshift({ id: 'le_' + Date.now().toString(36), type: 'expense', amount: net, accountId: m.accountId, category: 'Salary', note: s.name + ' — ' + m.month + (advance > 0 ? ' (advance: ' + this.fmtPKR(advance) + ')' : ''), date: this.bookDate() });
     this.setState({ staff, ledger, salaryModal: { ...m, open: false } });
   };
 
@@ -1970,6 +1991,7 @@ export default class App extends React.Component {
 
   go = (route, params = {}) => {
     if (!this.canRoute(route)) return;
+    if (route === 'newplan' && this.state.newPlan.startDate < this.bookDate()) this.setState(st => ({ newPlan: { ...st.newPlan, startDate: this.bookDate() } }));
     const guarded = ['settings', 'newplan'];
     if (guarded.includes(route) && (this.state.savedPin || (route === 'settings' && this._isSalesman()))) {
       this.requirePin(() => { this.setState({ route, routeParams: params }); if (typeof window !== 'undefined') window.scrollTo(0, 0); });
@@ -1993,13 +2015,14 @@ export default class App extends React.Component {
   confirmPayment = () => {
     const ctx = this.state.paymentContext;
     const today = this.todayStr();
+    const booked = this.bookDate();
     const amountCollected = parseFloat(this.state.paymentAmount);
     if (!(amountCollected > 0)) { alert('Enter the amount received\nوصول شدہ رقم درج کریں'); return; }
     const accId = this.state.paymentAccountId;
     const plans = this.state.plans.map(pl => {
       if (pl.id !== ctx.planId) return pl;
       const schedule = pl.schedule.map(s => s.n === ctx.installmentN
-        ? { ...s, paid: true, paidDate: ctx.isEdit ? (s.paidDate || today) : today, amountPaid: amountCollected, accountId: accId || undefined }
+        ? { ...s, paid: true, paidDate: ctx.isEdit ? (s.paidDate || booked) : booked, amountPaid: amountCollected, accountId: accId || undefined }
         : s);
       const allPaid = schedule.every(s => s.paid);
       return { ...pl, schedule, status: allPaid ? 'completed' : pl.status };
@@ -2123,14 +2146,15 @@ export default class App extends React.Component {
     const customer = this.state.customers.find(c => c.id === np.customerId);
     const custName = customer ? customer.name : '';
     const prodName = product ? product.name : '';
-    const today = this.todayStr();
+    const today = this.bookDate();
+    if (today !== this.todayStr()) plan.bookDate = today;
     const ledger = [...(this.state.ledger || [])];
     ledger.unshift({ id: 'le_' + Date.now().toString(36), type: 'expense', amount: total, accountId: np.accountId, category: 'Product Cost', note: prodName + ' — ' + custName + ' (' + voucherNo + ')', date: today, planRef: plan.id });
     if (down > 0) {
       ledger.unshift({ id: 'le_' + (Date.now() + 1).toString(36), type: 'income', amount: down, accountId: np.accountId, category: 'Down Payment', note: prodName + ' — ' + custName + ' (' + voucherNo + ')', date: today, planRef: plan.id });
     }
     const updProducts = this.state.products.map(p => p.id === np.productId && p.stock > 0 ? { ...p, stock: p.stock - 1 } : p);
-    this.setState({ plans: [plan, ...this.state.plans], ledger, products: updProducts, newPlan: { customerId: '', productId: '', totalPrice: '', downPayment: '', months: 6, customMonths: '', installmentAmount: '', interestType: 'percent', interest: 12, interestAmount: '', startDate: this.todayStr(), graceDays: 0, imei: '', chassisNo: '', engineNo: '', serialNo: '', frequency: 'monthly', frequencyDays: 30, accountId: '' } });
+    this.setState({ plans: [plan, ...this.state.plans], ledger, products: updProducts, newPlan: { customerId: '', productId: '', totalPrice: '', downPayment: '', months: 6, customMonths: '', installmentAmount: '', interestType: 'percent', interest: 12, interestAmount: '', startDate: this.bookDate(), graceDays: 0, imei: '', chassisNo: '', engineNo: '', serialNo: '', frequency: 'monthly', frequencyDays: 30, accountId: '' } });
     this.go('customer', { id: np.customerId });
   };
 
@@ -2305,7 +2329,7 @@ export default class App extends React.Component {
     let title, dateLabel, rows = [];
 
     if (type === 'daily') {
-      const dateStr = this.state.dayBookDate || this.todayStr();
+      const dateStr = this.state.dayBookDate || this.bookDate();
       const dayLabel = new Date(dateStr + 'T00:00:00').toLocaleDateString('en', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
       title = 'Daily Report / روزنامچہ';
       dateLabel = dayLabel;
@@ -2331,7 +2355,7 @@ export default class App extends React.Component {
       });
       rows.push({ desc: 'TOTAL', account: '', inAmt: totalIn, outAmt: totalOut, isTotal: true });
     } else {
-      const mKey = this.state.pnlMonth || (new Date().getFullYear() + '-' + String(new Date().getMonth() + 1).padStart(2, '0'));
+      const mKey = this.state.pnlMonth || this.bookDate().slice(0, 7);
       const mLabel = new Date(mKey + '-01T00:00:00').toLocaleDateString('en', { month: 'long', year: 'numeric' });
       title = 'Monthly P&L Report / ماہانہ نفع نقصان';
       dateLabel = mLabel;
@@ -2343,7 +2367,7 @@ export default class App extends React.Component {
         const profitPerRupee = profit / scheduleTotal;
         const idPart = (pl.id || '').replace(/^pl_/, '');
         const createdMs = parseInt(idPart, 36);
-        const createdDate = isFinite(createdMs) && createdMs > 0 ? new Date(createdMs) : (pl.startDate ? new Date(pl.startDate) : null);
+        const createdDate = pl.bookDate ? new Date(pl.bookDate + 'T00:00:00') : isFinite(createdMs) && createdMs > 0 ? new Date(createdMs) : (pl.startDate ? new Date(pl.startDate) : null);
         const createdKey = createdDate ? createdDate.getFullYear() + '-' + String(createdDate.getMonth() + 1).padStart(2, '0') : '';
         if (createdKey === mKey && (selIds.length >= accs.length || selIds.includes(pl.accountId))) {
           downPayments += (pl.down || 0);
@@ -2613,7 +2637,7 @@ export default class App extends React.Component {
         id: 'le_' + Date.now().toString(36), type: 'income', amount: pl.down,
         accountId: pl.accountId, category: 'Down Payment',
         note: (prod ? prod.name : '') + ' — ' + (cust ? cust.name : '') + ' (' + (pl.voucherNo || '') + ')',
-        date: this.todayStr(), planRef: pl.id,
+        date: this.bookDate(), planRef: pl.id,
       });
       changed = true;
     }
@@ -2747,7 +2771,7 @@ export default class App extends React.Component {
         if (!s.paid && diff > 0 && diff <= 7) { upcomingWeek += s.amount; upcomingList.push({ pl, s, c, p, diff }); }
         if (!s.paid && diff < 0) { overdueTotal += s.amount; overdueCount++; overdueList.push({ pl, s, c, p, diff }); }
         if (s.paid && s.paidDate) {
-          const pDiff = -this.dayDiff(s.paidDate);
+          const pDiff = Math.max(0, -this.dayDiff(s.paidDate));
           if (pDiff >= 0 && pDiff <= 14) recentPayments.push({ pl, s, c, p, pDiff });
         }
       });
@@ -3217,7 +3241,7 @@ export default class App extends React.Component {
                           this.markUdpiReturned(firstLent.id);
                         } else {
                           this.openUdpiModal();
-                          setTimeout(() => this.setState({ udpiModal: { ...this.state.udpiModal, open: true, direction: 'borrowed', person: p.name, amount: '', note: '', date: this.todayStr() } }), 20);
+                          setTimeout(() => this.setState({ udpiModal: { ...this.state.udpiModal, open: true, direction: 'borrowed', person: p.name, amount: '', note: '', date: this.bookDate() } }), 20);
                         }
                       },
                       style: { marginTop: 2, background: '#0f6b4b', color: 'white', padding: '2px 7px', borderRadius: 5, fontSize: 10, fontWeight: 700, border: 'none', cursor: 'pointer' }
@@ -3277,7 +3301,7 @@ export default class App extends React.Component {
       ),
       (() => {
         const le = this.activeLedger().filter(x => !x.udpiRef && x.category !== 'Udhar' && x.category !== 'Udhar Return' && !this._isPlanLedgerEntry(x));
-        const curMonth = this.todayStr().slice(0, 7);
+        const curMonth = this.bookDate().slice(0, 7);
         const mEntries = le.filter(x => x.date.startsWith(curMonth));
         const mInc = mEntries.filter(x => x.type === 'income').reduce((s, x) => s + x.amount, 0);
         const mExp = mEntries.filter(x => x.type === 'expense').reduce((s, x) => s + x.amount, 0);
@@ -3500,7 +3524,7 @@ export default class App extends React.Component {
         const now = new Date();
         const idPart = (pl.id || '').replace(/^pl_/, '');
         const createdMs = parseInt(idPart, 36);
-        const defaultDate = isFinite(createdMs) && createdMs > 0 ? new Date(createdMs) : (pl.startDate ? new Date(pl.startDate) : now);
+        const defaultDate = pl.bookDate ? new Date(pl.bookDate + 'T00:00:00') : isFinite(createdMs) && createdMs > 0 ? new Date(createdMs) : (pl.startDate ? new Date(pl.startDate) : now);
         const defaultKey = defaultDate.getFullYear() + '-' + String(defaultDate.getMonth() + 1).padStart(2, '0');
         const monthKey = m => m.getFullYear() + '-' + String(m.getMonth() + 1).padStart(2, '0');
         const monthLabel = k => { const [y, m] = k.split('-'); return new Date(+y, +m - 1, 1).toLocaleDateString('en', { month: 'short', year: 'numeric' }); };
@@ -3602,7 +3626,9 @@ export default class App extends React.Component {
   // The day a plan was made in the app (its id is pl_ + creation time in base 36),
   // so a backdated or edited start date doesn't move it to another month.
   // Plans whose id doesn't hold a time fall back to their start date.
+  // A plan made after its month was closed belongs to the day it was booked on.
   _planCreatedStr(pl) {
+    if (pl.bookDate) return pl.bookDate;
     const ms = parseInt(String(pl.id || '').replace(/^pl_/, ''), 36);
     if (isFinite(ms) && ms > 1577836800000 && ms < Date.now() + 86400000) return this._localDateStr(new Date(ms));
     return pl.startDate || '';
@@ -3960,7 +3986,7 @@ export default class App extends React.Component {
         full: d.toLocaleDateString('en', { month: 'short', year: 'numeric' }),
       };
     });
-    const lastReportKey = this.activePlans().reduce((a, pl) => (pl.reportMonth > a ? pl.reportMonth : a), curYear + '-' + String(curMonth + 1).padStart(2, '0'));
+    const lastReportKey = this.activePlans().reduce((a, pl) => (pl.reportMonth > a ? pl.reportMonth : a), this.bookDate().slice(0, 7));
     const reportMonths = monthsEnding(Number(lastReportKey.slice(0, 4)), Number(lastReportKey.slice(5, 7)) - 1);
     const dueMonths = monthsEnding(curYear, curMonth + 6);
 
@@ -3971,7 +3997,7 @@ export default class App extends React.Component {
         if (pl.reportMonth) return pl.reportMonth;
         const idPart = (pl.id || '').replace(/^pl_/, '');
         const createdMs = parseInt(idPart, 36);
-        const d = isFinite(createdMs) && createdMs > 0 ? new Date(createdMs) : (pl.startDate ? new Date(pl.startDate) : null);
+        const d = pl.bookDate ? new Date(pl.bookDate + 'T00:00:00') : isFinite(createdMs) && createdMs > 0 ? new Date(createdMs) : (pl.startDate ? new Date(pl.startDate) : null);
         return d ? d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') : '';
       })();
       if (monthlyData[createdKey]) {
@@ -4020,7 +4046,7 @@ export default class App extends React.Component {
         if (pl.reportMonth) return pl.reportMonth;
         const idPart2 = (pl.id || '').replace(/^pl_/, '');
         const createdMs2 = parseInt(idPart2, 36);
-        const d2 = isFinite(createdMs2) && createdMs2 > 0 ? new Date(createdMs2) : (pl.startDate ? new Date(pl.startDate) : null);
+        const d2 = pl.bookDate ? new Date(pl.bookDate + 'T00:00:00') : isFinite(createdMs2) && createdMs2 > 0 ? new Date(createdMs2) : (pl.startDate ? new Date(pl.startDate) : null);
         return d2 ? d2.getFullYear() + '-' + String(d2.getMonth() + 1).padStart(2, '0') : '';
       })();
       if (planProfitData[cKey]) {
@@ -4046,7 +4072,7 @@ export default class App extends React.Component {
         if (pl.reportMonth) return pl.reportMonth;
         const idPart = (pl.id || '').replace(/^pl_/, '');
         const createdMs = parseInt(idPart, 36);
-        const d = isFinite(createdMs) && createdMs > 0 ? new Date(createdMs) : (pl.startDate ? new Date(pl.startDate) : null);
+        const d = pl.bookDate ? new Date(pl.bookDate + 'T00:00:00') : isFinite(createdMs) && createdMs > 0 ? new Date(createdMs) : (pl.startDate ? new Date(pl.startDate) : null);
         return d ? d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') : '';
       })();
       if (!createdKey) return;
@@ -4786,7 +4812,7 @@ export default class App extends React.Component {
       if (!le) return;
       this.setState({ ledgerModal: { open: true, type: le.type, amount: String(le.amount), accountId: le.accountId, category: le.category, note: le.note || '', date: le.date, editId } });
     } else {
-      this.setState({ ledgerModal: { open: true, type: 'expense', amount: '', accountId: accs.length > 0 ? accs[0].id : '', category: '', note: '', date: this.todayStr(), editId: null } });
+      this.setState({ ledgerModal: { open: true, type: 'expense', amount: '', accountId: accs.length > 0 ? accs[0].id : '', category: '', note: '', date: this.bookDate(), editId: null } });
     }
   };
   closeLedgerModal = () => this.setState({ ledgerModal: { ...this.state.ledgerModal, open: false } });
@@ -4797,11 +4823,13 @@ export default class App extends React.Component {
     if (!m.category || m.category === '__add__') { alert('Select a category / زمرہ منتخب کریں'); return; }
     if (!m.accountId) { alert('Select an account / اکاؤنٹ منتخب کریں'); return; }
     const ledger = [...(this.state.ledger || [])];
+    const date = this._openDate(m.date, m.editId && (ledger.find(x => x.id === m.editId) || {}).date);
+    if (!date) return;
     if (m.editId) {
       const idx = ledger.findIndex(x => x.id === m.editId);
-      if (idx >= 0) ledger[idx] = { ...ledger[idx], type: m.type, amount, accountId: m.accountId, category: m.category, note: m.note, date: m.date };
+      if (idx >= 0) ledger[idx] = { ...ledger[idx], type: m.type, amount, accountId: m.accountId, category: m.category, note: m.note, date };
     } else {
-      ledger.unshift({ id: 'le_' + Date.now().toString(36), type: m.type, amount, accountId: m.accountId, category: m.category, note: m.note, date: m.date });
+      ledger.unshift({ id: 'le_' + Date.now().toString(36), type: m.type, amount, accountId: m.accountId, category: m.category, note: m.note, date });
     }
     this.setState({ ledger, ledgerModal: { ...m, open: false } });
   };
@@ -4932,9 +4960,9 @@ export default class App extends React.Component {
     const monthFilter = this.state.ledgerMonthFilter;
     const search = (this.state.ledgerSearch || '').toLowerCase();
     // The month chips pick which month the cards, categories and their pop-ups show.
-    const curMonth = monthFilter || this.todayStr().slice(0, 7);
-    const monthName = monthFilter ? new Date(monthFilter + '-01').toLocaleDateString('en-PK', { month: 'short', year: 'numeric' }) : 'This Month';
-    const monthUr = monthFilter ? monthName : 'اس ماہ';
+    const curMonth = monthFilter || this.bookDate().slice(0, 7);
+    const monthName = monthFilter ? new Date(monthFilter + '-01').toLocaleDateString('en-PK', { month: 'short', year: 'numeric' }) : curMonth !== this.todayStr().slice(0, 7) ? new Date(curMonth + '-01').toLocaleDateString('en-PK', { month: 'short', year: 'numeric' }) : 'This Month';
+    const monthUr = monthName !== 'This Month' ? monthName : 'اس ماہ';
 
     const filtered = entries.filter(le => {
       if (filter !== 'all' && le.type !== filter) return false;
@@ -5482,6 +5510,7 @@ export default class App extends React.Component {
           h('div', { style: { fontSize: 18, fontWeight: 800 } }, m.editId ? 'Edit Entry' : 'Add Entry', ' ', h('span', { className: 'ur', style: { fontSize: 14, fontWeight: 400, color: '#7a7663' } }, m.editId ? 'ترمیم' : 'نیا اندراج')),
           h('button', { onClick: () => this.closeLedgerModal(), style: { width: 32, height: 32, borderRadius: '50%', background: '#f4f1e6', fontSize: 15, display: 'flex', alignItems: 'center', justifyContent: 'center' } }, '✕'),
         ),
+        m.editId ? null : this._closedNote(),
         h('div', { style: { display: 'flex', gap: 8, marginBottom: 14 } },
           typeBtn('⬆ Income / آمدنی', 'income', '#0f6b4b'),
           typeBtn('⬇ Expense / خرچ', 'expense', '#b91c1c'),
@@ -5774,6 +5803,7 @@ export default class App extends React.Component {
           h('div', { style: { fontSize: 18, fontWeight: 800 } }, '💸 ', m.editId ? 'Edit Udhar' : 'New Udhar', ' ', h('span', { className: 'ur', style: { fontSize: 14, fontWeight: 400, color: '#7a7663' } }, 'اُدھار')),
           h('button', { onClick: () => this.closeUdpiModal(), style: { width: 32, height: 32, borderRadius: '50%', background: '#f4f1e6', fontSize: 15, display: 'flex', alignItems: 'center', justifyContent: 'center' } }, '✕'),
         ),
+        m.editId ? null : this._closedNote(),
         h('div', { style: { display: 'flex', gap: 8, marginBottom: 14 } },
           dirBtn('💸 I Lent / میں نے دیا', 'lent', '#b91c1c'),
           dirBtn('📥 I Borrowed / میں نے لیا', 'borrowed', '#3b82f6'),
@@ -6646,7 +6676,7 @@ export default class App extends React.Component {
           filtered.map(p => {
             const isReceivable = p.balance > 0;
             const isPayable = p.balance < 0;
-            const daysAgo = p.lastDate ? Math.round((new Date(this.todayStr()) - new Date(p.lastDate)) / 86400000) : null;
+            const daysAgo = p.lastDate ? Math.max(0, Math.round((new Date(this.todayStr()) - new Date(p.lastDate)) / 86400000)) : null;
             const daysLabel = daysAgo === 0 ? 'today' : daysAgo === 1 ? 'yesterday' : daysAgo !== null ? daysAgo + 'd ago' : '';
             const act = p.latestAction;
             let actionSnippet = '';
@@ -6656,7 +6686,7 @@ export default class App extends React.Component {
               const aLabel = aDays === 0 ? 'today' : aDays === 1 ? 'yesterday' : (aDays !== null && aDays > 0 ? aDays + 'd ago' : (act.date || ''));
               actionSnippet = (isGot ? 'Got ' : 'Gave ') + this.fmtPKR(act.amount) + ' · ' + aLabel;
             }
-            const payDaysAgo = p.lastPaymentDate ? Math.round((new Date(this.todayStr()) - new Date(p.lastPaymentDate)) / 86400000) : null;
+            const payDaysAgo = p.lastPaymentDate ? Math.max(0, Math.round((new Date(this.todayStr()) - new Date(p.lastPaymentDate)) / 86400000)) : null;
             const paymentLabel = p.balance > 0 ? (payDaysAgo !== null ? 'Last payment: ' + (payDaysAgo === 0 ? 'today' : payDaysAgo === 1 ? 'yesterday' : payDaysAgo + 'd ago') : 'No payment recorded') : '';
             const paymentWarning = p.balance > 0 && (payDaysAgo === null || payDaysAgo > 30);
             const ac = getAvatarColor(p.name);
@@ -7374,7 +7404,7 @@ export default class App extends React.Component {
     const accs = this.getAccounts();
     const selIds = this.getReportAccounts();
     const allSelected = !this.state.reportAccounts;
-    const dateStr = this.state.dayBookDate || this.todayStr();
+    const dateStr = this.state.dayBookDate || this.bookDate();
     const allTx = this._buildTxList();
     const dayTx = allTx.filter(tx => tx.date === dateStr && (allSelected || selIds.includes(tx.accountId)));
     const dayTxNoUdhar = dayTx.filter(tx => tx.source !== 'udpi' && !(tx.source === 'ledger' && (tx.ledgerEntry.udpiRef || tx.ledgerEntry.category === 'Udhar' || tx.ledgerEntry.category === 'Udhar Return')));
@@ -7396,7 +7426,7 @@ export default class App extends React.Component {
       d.setDate(d.getDate() + offset);
       this.setState({ dayBookDate: this._localDateStr(d) });
     };
-    const isToday = dateStr === this.todayStr();
+    const isToday = dateStr === this.bookDate();
     const dayLabel = new Date(dateStr + 'T00:00:00').toLocaleDateString('en', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' });
 
     return h('div', { className: 'screen', style: { maxWidth: 720 } },
@@ -7407,7 +7437,7 @@ export default class App extends React.Component {
           h('div', { className: 'ur', style: { fontSize: 12, color: '#7a7663' } }, isToday ? 'آج' : ''),
         ),
         h('button', { onClick: () => shiftDay(1), style: { padding: '8px 14px', borderRadius: 10, background: '#f4f1e6', fontWeight: 700, fontSize: 16, color: '#3a4a3f' } }, '›'),
-        !isToday ? h('button', { onClick: () => this.setState({ dayBookDate: this.todayStr() }), style: { padding: '8px 12px', borderRadius: 10, background: '#eaf5ee', fontWeight: 600, fontSize: 12, color: '#0f6b4b' } }, 'Today') : null,
+        !isToday ? h('button', { onClick: () => this.setState({ dayBookDate: this.bookDate() }), style: { padding: '8px 12px', borderRadius: 10, background: '#eaf5ee', fontWeight: 600, fontSize: 12, color: '#0f6b4b' } }, 'Today') : null,
       ),
       h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12, alignItems: 'center' } },
         h('span', { style: { fontSize: 11, color: '#7a7663', fontWeight: 600 } }, 'Accounts:'),
@@ -7459,7 +7489,7 @@ export default class App extends React.Component {
 
   renderPnL() {
     const h = this.h;
-    const now = new Date();
+    const now = new Date(this.bookDate() + 'T00:00:00');
     const selMonth = this.state.pnlMonth || (now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0'));
     const accs = this.getAccounts();
     const selIds = this.getReportAccounts();
@@ -7485,7 +7515,7 @@ export default class App extends React.Component {
         const profitPerRupee = profit / scheduleTotal;
         const idPart = (pl.id || '').replace(/^pl_/, '');
         const createdMs = parseInt(idPart, 36);
-        const createdDate = isFinite(createdMs) && createdMs > 0 ? new Date(createdMs) : (pl.startDate ? new Date(pl.startDate) : null);
+        const createdDate = pl.bookDate ? new Date(pl.bookDate + 'T00:00:00') : isFinite(createdMs) && createdMs > 0 ? new Date(createdMs) : (pl.startDate ? new Date(pl.startDate) : null);
         const createdKey = createdDate ? createdDate.getFullYear() + '-' + String(createdDate.getMonth() + 1).padStart(2, '0') : '';
         if (createdKey === mKey && (selIds.length >= accs.length || selIds.includes(pl.accountId))) {
           downPayments += (pl.down || 0);
@@ -7692,8 +7722,8 @@ export default class App extends React.Component {
                 balCard('🤝', 'Udhar', uBal, uBal >= 0 ? '#3b82f6' : '#b91c1c'),
               ) : h('div', { style: { fontSize: 11, color: '#b5a78a', padding: '4px 0 8px', textAlign: 'center' } }, 'No transactions assigned'),
               h('div', { style: { display: 'flex', gap: 6, paddingTop: 8, borderTop: '1px solid #f2eee2' } },
-                h('button', { onClick: (e) => { e.stopPropagation(); this.setState({ ledgerModal: { open: true, type: 'income', amount: '', accountId: acc.id, category: '', note: '', date: this.todayStr(), editId: null } }); }, style: { flex: 1, padding: '8px 0', borderRadius: 8, fontSize: 12, fontWeight: 600, background: '#eaf5ee', color: '#0f6b4b', border: '1px solid #d3e9dd' } }, '+ Add Money'),
-                h('button', { onClick: (e) => { e.stopPropagation(); this.setState({ ledgerModal: { open: true, type: 'expense', amount: '', accountId: acc.id, category: '', note: '', date: this.todayStr(), editId: null } }); }, style: { flex: 1, padding: '8px 0', borderRadius: 8, fontSize: 12, fontWeight: 600, background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca' } }, '- Withdraw'),
+                h('button', { onClick: (e) => { e.stopPropagation(); this.setState({ ledgerModal: { open: true, type: 'income', amount: '', accountId: acc.id, category: '', note: '', date: this.bookDate(), editId: null } }); }, style: { flex: 1, padding: '8px 0', borderRadius: 8, fontSize: 12, fontWeight: 600, background: '#eaf5ee', color: '#0f6b4b', border: '1px solid #d3e9dd' } }, '+ Add Money'),
+                h('button', { onClick: (e) => { e.stopPropagation(); this.setState({ ledgerModal: { open: true, type: 'expense', amount: '', accountId: acc.id, category: '', note: '', date: this.bookDate(), editId: null } }); }, style: { flex: 1, padding: '8px 0', borderRadius: 8, fontSize: 12, fontWeight: 600, background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca' } }, '- Withdraw'),
               ),
             ], isSelected ? { border: '2px solid #0f6b4b' } : {}),
           );
@@ -8073,6 +8103,7 @@ export default class App extends React.Component {
             this._tagLine(this._safeTag(pl)),
           ),
         ),
+        ctx.isEdit ? null : this._closedNote(),
         h('div', { style: { background: '#fdfcf8', border: '1px solid #ece8dc', borderRadius: 14, padding: 20, textAlign: 'center', marginBottom: 20 } },
           h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 } },
             h('span', { style: { fontSize: 11, color: '#7a7663', textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600 } }, 'Amount Received'),
@@ -8329,7 +8360,7 @@ export default class App extends React.Component {
     // day for a past month), whichever day is picked; the picked day is highlighted.
     const monthStart = date.slice(0, 8) + '01';
     const lastOfMonth = new Date(monthStart + 'T00:00:00'); lastOfMonth.setMonth(lastOfMonth.getMonth() + 1, 0);
-    const monthEnd = [this._localDateStr(lastOfMonth), this.todayStr()].sort()[0];
+    const monthEnd = [this._localDateStr(lastOfMonth), this.bookDate()].sort()[0];
     const byDay = {};
     for (let c = new Date(monthStart + 'T00:00:00'); this._localDateStr(c) <= monthEnd; c.setDate(c.getDate() + 1)) byDay[this._localDateStr(c)] = { date: this._localDateStr(c), work: 0, expenses: 0 };
     this.activePlans().forEach(pl => { const row = byDay[this._planProfitDay(pl)]; if (row) row.work += this._planProfit(pl); });
@@ -8364,7 +8395,7 @@ export default class App extends React.Component {
       <ClosingPanel
         data={{ plans, ledger, customers: this.state.customers, udhar: this.activeUdpiEntries() }}
         fn={{ created: pl => this._planCreatedStr(pl), profitDay: this._planProfitDay, profit: this._planProfit, cash: s => this._cashPaid(s) }}
-        lines={this._reportBalances()} closings={closings} firstDay={days[0]} today={this.todayStr()}
+        lines={this._reportBalances()} closings={closings} firstDay={days[0]} today={this.bookDate()} realToday={this.todayStr()}
         fmt={n => this.fmtPKR(n)} fmtDate={d => this.fmtDate(d)} by={(this.state.me && this.state.me.name) || this.state.settings.ownerName}
         onSave={(c, done) => this.requirePin(() => { save([...(this.state.settings.closings || []).filter(x => x.key !== c.key), c]); done(); })}
         onReopen={(c, label) => this.requirePin(() => {
@@ -8399,7 +8430,7 @@ export default class App extends React.Component {
           h('div', { style: { flex: 1 } },
             h('div', { style: { fontWeight: 800, fontSize: 17 } }, 'Daily report ', h('span', { className: 'ur', style: { fontWeight: 400, fontSize: 14, color: '#7a7663' } }, 'روزانہ رپورٹ')),
             h('div', { style: { fontSize: 12, color: '#7a7663' } }, 'The sheet sent to the WhatsApp group')),
-          h('input', { type: 'date', value: date, max: this.todayStr(), onChange: e => e.target.value && this.setState({ dailyReport: { date: e.target.value } }), style: { ...inp, width: 150 } })),
+          h('input', { type: 'date', value: date, max: this.bookDate(), onChange: e => e.target.value && this.setState({ dailyReport: { date: e.target.value } }), style: { ...inp, width: 150 } })),
         h('div', { style: { fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#5f6b5a' } }, 'BALANCES'),
         ...lines.map(l => h('div', { key: l.id, style: { display: 'grid', gridTemplateColumns: '1.4fr 0.8fr 1.1fr 30px', gap: 6, alignItems: 'center' } },
           h('input', { value: l.label || '', onChange: e => setLine(l.id, { label: e.target.value }), placeholder: 'Name e.g. Meezan Bank', 'aria-label': 'Line name', style: { ...inp, color: reportLineColor(l), fontWeight: 700, borderLeft: '4px solid ' + reportLineColor(l) } }),
@@ -8436,7 +8467,7 @@ export default class App extends React.Component {
         h('div', { style: { fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#5f6b5a', marginTop: 4 } }, 'INSTALLMENTS'),
         h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, stat('Sale value', d.kpis.saleValue), stat('Collected', d.kpis.collected, '#0f6b4b'), stat('Still to collect', d.kpis.outstanding)),
         h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, stat('Due today', d.kpis.dueToday), stat('Upcoming 7d', d.kpis.upcoming7), stat('Overdue', d.kpis.overdue, '#a4362b')),
-        date !== this.todayStr() ? h('div', { style: { fontSize: 11, color: '#a26a10' } }, 'Account balances and installment status are as of now, not the end of that day.') : null,
+        date !== this.bookDate() ? h('div', { style: { fontSize: 11, color: '#a26a10' } }, 'Account balances and installment status are as of now, not the end of that day.') : null,
         h('div', { style: { display: 'flex', gap: 8, marginTop: 4 } },
           h('button', { onClick: () => this.openPdfSheet(dailyReportHtml(d), { title: 'Daily report ' + this.fmtDate(date) }), style: { flex: 2, height: 46, borderRadius: 12, background: '#0f6b4b', color: '#fff', fontWeight: 700, fontSize: 14 } }, '🧾 PDF / Send'),
           h('button', { onClick: copy, style: { flex: 1, height: 46, borderRadius: 12, background: '#f4f1e6', fontWeight: 700, fontSize: 13 } }, this.state.dailyReport.copied ? '✓ Copied' : 'Copy text'),

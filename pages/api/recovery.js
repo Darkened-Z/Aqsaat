@@ -1,6 +1,7 @@
 import { supabaseAdmin, SHOP_ID } from '../../lib/serverAuth';
 import { requireModule, audit } from '../../lib/staff';
 import { updateShopData } from '../../lib/shopData';
+import { bookDay } from '../../lib/closing';
 import { overdueList, applyCollection, pkToday } from '../../lib/recovery';
 
 // Recovery agents (and the owner): the overdue field list, and recording a cash
@@ -13,7 +14,7 @@ export default async function handler(req, res) {
     const { data: shop } = await supabaseAdmin.from('shops').select('data').eq('id', SHOP_ID).single();
     const { data: devices } = await supabaseAdmin.from('devices').select('plan_id, status, claimed, last_lat, last_lng, last_loc_at').eq('shop_id', SHOP_ID);
     const d = (shop && shop.data) || {};
-    const today = pkToday();
+    const today = bookDay((d.settings || {}).closings, pkToday());
     const mine = [];
     (d.plans || []).forEach(pl => (pl.schedule || []).forEach(s => {
       if (s.paid && s.paidDate === today && s.collectedBy === me.name) mine.push({ voucher: pl.voucherNo || '', n: s.n, amount: s.amountPaid || s.amount });
