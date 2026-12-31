@@ -2,7 +2,7 @@ import React from 'react';
 import { C } from '../lib/ui/AuthGate';
 import { ROLE_LABEL as ROLE } from '../lib/ui/StaffLogin';
 
-const ACTIONS = { create: '➕ Added', delete: '🗑 Deleted', restore: '↩ Restored', edit: '✏️ Edited', pay: '💰 Paid', unpay: '⚠️ Undo pay', 'edit-payment': '✏️ Payment edit', settings: '⚙️ Settings', collect: '🛵 Collected' };
+const ACTIONS = { create: '➕ Added', delete: '🗑 Deleted', restore: '↩ Restored', edit: '✏️ Edited', pay: '💰 Paid', unpay: '⚠️ Undo pay', 'edit-payment': '✏️ Payment edit', settings: '⚙️ Settings', collect: '🛵 Collected', whatsapp: '💬 WhatsApp' };
 const fmtDur = (s) => {
   const m = Math.round((s || 0) / 60);
   if (m < 60) return m + 'm';
