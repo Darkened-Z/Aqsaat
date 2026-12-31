@@ -43,15 +43,20 @@ class Query {
   }
 }
 let clock = 0;
+globalThis.__waLog = [];
+globalThis.__waShops = () => db.shops;
 globalThis.__waTestDb = { from: t => new Query(t) };
 registerHooks({
   resolve(s, ctx, next) {
-    if (s === './serverAuth') return { url: 'fake:auth', shortCircuit: true };
-    return next(s.startsWith('./') && !path.extname(s) ? s + '.js' : s, ctx);
+    if (/^\.\.\/\.\.\/lib\/(staff|shopData)$/.test(s)) return { url: 'fake:' + s.split('/').pop(), shortCircuit: true };
+    if (/\/serverAuth$/.test(s)) return { url: 'fake:auth', shortCircuit: true };
+    return next(/^\.\.?\//.test(s) && !path.extname(s) ? s + '.js' : s, ctx);
   },
   load(u, ctx, next) {
     if (u === 'fake:auth') return { format: 'module', shortCircuit: true, source: "export const SHOP_ID = 'aqsat-main'; export const supabaseAdmin = globalThis.__waTestDb;" };
-    return next(u, u.endsWith('/lib/waBot.js') ? { ...ctx, format: 'module' } : ctx);
+    if (u === 'fake:staff') return { format: 'module', shortCircuit: true, source: "const me = { role: 'owner', name: 'Owner' }; export const whoAmI = async () => ({ ...me, modules: [] }); export const requireModule = async () => me; export const requireRole = async () => me; export const audit = async (m, e) => { globalThis.__waLog.push(...e.map(x => x.action + ' | ' + x.summary)); return { ok: true }; };" };
+    if (u === 'fake:shopData') return { format: 'module', shortCircuit: true, source: "export const updateShopData = async f => { const s = globalThis.__waShops()[0]; s.data = f(s.data); return { ok: true }; };" };
+    return next(u, u.endsWith('/lib/waBot.js') || u.includes('/pages/api/') ? { ...ctx, format: 'module' } : ctx);
   },
 });
 
@@ -167,6 +172,20 @@ function setShop(plans, waAuto = {}) {
       assert.deepEqual(after.messages.map(m => m.text), ['by hand']); assert.equal(by('expired'), 2);
       const next = await poll(t, ready(), pk('2027-01-11', 10, 5));
       assert.equal(next.messages.length, 1); assert.match(next.messages[0].text, /قسط کی تاریخ (میں 1 دن|میں ایک دن|کل)/);
+    },
+    async 'hand-sent messages and setting changes are in the activity log'() {
+      const api = async (name, body) => { const m = await import(pathToFileURL(path.join(__dirname, `../pages/api/${name}.js`))); let out; const res = { status() { return res; }, json(j) { out = j; return res; } }; await (m.default.default || m.default)({ method: 'POST', headers: {}, body }, res); return out; };
+      const t = await token(); setShop([], { reminderHour: 10 }); const log = globalThis.__waLog; log.length = 0;
+      const msg = { phone: '03000000001', message: 'السلام علیکم Ali\nقسط کی یاد دہانی۔\nx' };
+      assert.ok((await api('whatsapp-send', msg)).error); assert.equal(log.length, 0);
+      clock = Date.now(); await lib.poll(await lib.botByToken(t), ready(), Date.now());
+      assert.ok((await api('whatsapp-send', msg)).ok); assert.ok((await api('whatsapp-send', msg)).ok);
+      assert.deepEqual(log, ['whatsapp | WhatsApp message to Ali: قسط کی یاد دہانی۔']); log.length = 0;
+      const cfg = { enabled: true, reminders: true, receipts: true, monthly: true, ownerSummary: false, udhar: false, ownerPhone: '', reminderHour: 10, summaryHour: 21 };
+      await api('automation', cfg); assert.equal(log.length, 0);
+      await api('automation', { ...cfg, enabled: false, reminderHour: 9 });
+      assert.deepEqual(log, ['whatsapp | WA Automation: Automatic messages ON → OFF, Reminders from 10:00 → 9:00']); log.length = 0;
+      await api('whatsapp-status', { action: 'disconnect' }); await api('whatsapp-status', { action: 'new-token' }); assert.equal(log.length, 2);
     },
     async 'if queueing fails the message is lost, never doubled'() {
       const t = await token(); setShop([plan(1)]); failInsert = true;
