@@ -124,6 +124,34 @@ function setShop(plans, waAuto = {}) {
       assert.deepEqual(await lib.monthlyUsage(pk('2027-02-15')), { total: 3, months: [{ month: '2027-02', count: 2 }, { month: '2027-01', count: 0 }, { month: '2026-12', count: 1 }] });
       const later = await lib.monthlyUsage(pk('2029-02-15')); assert.equal(later.months.length, 12); assert.equal(later.total, 3);
     },
+    async 'a dead WhatsApp page is noticed, nothing is lost or doubled, and the bot restarts'() {
+      const run = async (over, during) => {
+        const on = {}, calls = [], out = []; let reply = { messages: [{ id: 1, phone: 'a', text: 'x' }, { id: 2, phone: 'b', text: 'x' }] };
+        const client = { on: (e, f) => { on[e] = f; }, getState: async () => 'CONNECTED', getNumberId: async p => ({ _serialized: p }), sendMessage: async to => { out.push(to); return { ack: 1, id: { _serialized: to } }; }, ...over };
+        const bot = createBot({ client, gap: 0, ackMs: 50, probeMs: 50, offlineMs: 50, call: async b => { calls.push(structuredClone(b)); const r = b.status === 'ready' ? reply : { messages: [] }; if (b.status === 'ready') reply = { messages: [] }; return r; } });
+        on.ready(); const steps = []; for (let i = 0; i < 4 && steps.at(-1) !== 'reload'; i++) { steps.push(await bot.step()); if (during) await new Promise(r => setTimeout(r, 40)); }
+        return { calls, steps, out };
+      };
+      const boom = m => async () => { throw new Error(m); };
+      const gone = "Attempted to use detached Frame 'D1'.";
+      let r = await run({ getState: boom(gone) }); assert.equal(r.calls[0].status, 'starting'); assert.deepEqual(r.steps, ['reload']);
+      r = await run({ getState: () => new Promise(() => {}) }); assert.deepEqual(r.steps, ['reload']);
+      r = await run({ getNumberId: boom(gone) }); assert.deepEqual(r.calls[1].results, [{ id: 1, retry: true }, { id: 2, retry: true }]); assert.deepEqual(r.steps, ['again', 'reload']); assert.equal(r.out.length, 0);
+      r = await run({ sendMessage: boom(gone) }); assert.ok(r.calls[1].results.every(x => x.retry));
+      r = await run({ sendMessage: boom('Execution context was destroyed.') }); assert.ok(r.calls[1].results[0].unconfirmed); assert.ok(r.calls[1].results[1].retry);
+      r = await run({ getNumberId: boom('wid error: invalid wid') }); assert.ok(r.calls[1].results.every(x => x.ok === false)); assert.ok(!r.steps.includes('reload'));
+      r = await run({ getState: async () => 'OPENING' }, true); assert.ok(r.calls.every(c => c.status === 'starting')); assert.equal(r.steps.at(-1), 'reload'); assert.equal(r.out.length, 0);
+      r = await run({ getState: async () => null }); assert.equal(r.out.length, 2);
+    },
+    async 'pressing the button again does not send the same text again'() {
+      const t = await token(); setShop([]); const at = pk('2027-01-10'); await poll(t, ready(), at); const m = [{ phone: '03000000001', text: 'x' }];
+      for (let i = 0; i < 4; i++) assert.ok((await lib.enqueue(m, at + i * 400)).ok);
+      assert.equal(db.wa_messages.length, 1);
+      await lib.enqueue([{ phone: '03000000001', text: 'y' }, { phone: '03000000002', text: 'x' }], at); assert.equal(db.wa_messages.length, 3);
+      const id = db.wa_messages[0].id; await poll(t, ready([]), at + 1000); await poll(t, ready([{ id, ok: false, error: 'e' }]), at + 2000);
+      await lib.enqueue(m, at + 3000); assert.equal(db.wa_messages.length, 4);
+      await poll(t, ready(), at + 11 * 60000); await lib.enqueue(m, at + 11 * 60000); assert.equal(db.wa_messages.length, 5);
+    },
     async 'if queueing fails the message is lost, never doubled'() {
       const t = await token(); setShop([plan(1)]); failInsert = true;
       await assert.rejects(poll(t, ready(), pk('2027-01-10'))); failInsert = false;
@@ -143,7 +171,7 @@ function setShop(plans, waAuto = {}) {
     },
     async 'the bot sends, reports, and handles bad numbers, a lost link and a dead site'() {
       const on = {}; const out = []; let online = true;
-      const client = { on: (e, f) => { on[e] = f; }, getNumberId: async p => (p.endsWith('2') ? null : { _serialized: p + '@c.us' }), sendMessage: async (to, x) => { out.push([to, x]); return { ack: 1, id: { _serialized: 'm' } }; }, logout: async () => out.push('logout') };
+      const client = { on: (e, f) => { on[e] = f; }, getState: async () => 'CONNECTED', getNumberId: async p => (p.endsWith('2') ? null : { _serialized: p + '@c.us' }), sendMessage: async (to, x) => { out.push([to, x]); return { ack: 1, id: { _serialized: 'm' } }; }, logout: async () => out.push('logout') };
       const calls = []; let reply = { messages: [] };
       const bot = createBot({ client, gap: 0, call: async b => { if (!online) throw new Error('down'); calls.push(structuredClone(b)); const r = reply; reply = { messages: [] }; return r; } });
       on.qr('Q'); await bot.step(); assert.equal(calls[0].status, 'qr'); assert.equal(calls[0].qr, 'Q');
@@ -157,7 +185,7 @@ function setShop(plans, waAuto = {}) {
     },
     async 'sent means WhatsApp accepted it, and delivery is reported after'() {
       const on = {}; let n = 0; const calls = []; let reply = { messages: [] };
-      const client = { on: (e, f) => { on[e] = f; }, getNumberId: async p => ({ _serialized: p }), sendMessage: async to => { const id = { _serialized: 'w' + ++n }; if (to !== 'none') setTimeout(() => on.message_ack({ id }, to === 'bad' ? -1 : 1), 20); return { ack: 0, id }; } };
+      const client = { on: (e, f) => { on[e] = f; }, getState: async () => 'CONNECTED', getNumberId: async p => ({ _serialized: p }), sendMessage: async to => { const id = { _serialized: 'w' + ++n }; if (to !== 'none') setTimeout(() => on.message_ack({ id }, to === 'bad' ? -1 : 1), 20); return { ack: 0, id }; } };
       const bot = createBot({ client, gap: 0, ackMs: 300, call: async b => { calls.push(structuredClone(b)); const r = reply; reply = { messages: [] }; return r; } });
       on.ready(); reply = { messages: [{ id: 1, phone: 'good' }, { id: 2, phone: 'none' }, { id: 3, phone: 'bad' }] }; await bot.step(); await bot.step();
       assert.deepEqual(calls.at(-1).results.map(r => (r.ok ? 'ok' : r.unconfirmed ? 'unconfirmed' : 'failed')), ['ok', 'unconfirmed', 'failed']);

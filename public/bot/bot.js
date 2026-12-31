@@ -8,6 +8,10 @@ const { execFileSync } = require('child_process');
 const POLL_MS = 30000;
 const QR_POLL_MS = 8000;
 const GAP_MS = 8000;          // a steady, human pace between messages
+const PROBE_MS = 20000;
+const OFFLINE_MS = 5 * 60000;
+// The hidden page can die, often when the internet drops, without WhatsApp saying so.
+const PAGE_GONE = /detached|closed|destroyed|crash|Protocol error|find context|timed out|not answering/i;
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 function browserPath() {
@@ -25,8 +29,8 @@ function closeLeftovers(session) {
   } catch (e) { /* nothing left to close */ }
 }
 
-function createBot({ call, client, log = () => {}, gap = GAP_MS, ackMs = 60000, info = () => undefined }) {
-  const st = { status: 'starting', qr: null, results: [] };
+function createBot({ call, client, log = () => {}, gap = GAP_MS, ackMs = 60000, probeMs = PROBE_MS, offlineMs = OFFLINE_MS, info = () => undefined }) {
+  const st = { status: 'starting', qr: null, results: [], broken: false, offlineSince: 0 };
   client.on('qr', qr => { if (st.status !== 'qr') log('Waiting for the QR scan'); st.status = 'qr'; st.qr = qr; });
   client.on('ready', () => { st.status = 'ready'; st.qr = null; log('WhatsApp connected'); });
 
@@ -39,11 +43,25 @@ function createBot({ call, client, log = () => {}, gap = GAP_MS, ackMs = 60000, 
     if (o.ack >= 2 && !o.told) { o.told = true; st.results = [...st.results, { id: o.id, delivered: true }]; log(`Message ${o.id}: delivered`); }
   });
 
+  const broke = why => { if (!st.broken) log('WhatsApp page stopped working: ' + why); st.broken = true; };
+
+  async function probe() {
+    let timer;
+    try {
+      const state = await Promise.race([client.getState(), new Promise((_, no) => { timer = setTimeout(() => no(new Error('not answering')), probeMs); })]);
+      st.offlineSince = ['OPENING', 'TIMEOUT', 'PAIRING', 'UNPAIRED', 'UNPAIRED_IDLE'].includes(state) ? st.offlineSince || Date.now() : 0;
+      if (st.offlineSince && Date.now() - st.offlineSince > offlineMs) broke('no connection to WhatsApp');
+    } catch (e) { broke(e.message); }
+    clearTimeout(timer);
+  }
+
   async function send(m) {
-    if (st.status !== 'ready') return { id: m.id, retry: true };
+    if (st.status !== 'ready' || st.broken) return { id: m.id, retry: true };
+    let handed = false;
     try {
       const to = await client.getNumberId(m.phone);
       if (!to) return { id: m.id, ok: false, error: 'This number is not on WhatsApp' };
+      handed = true;
       const msg = await client.sendMessage(to._serialized, m.text);
       if (!msg) return { id: m.id, ok: false, error: 'WhatsApp did not open the chat' };
       // The call above returns before the message has left this PC.
@@ -54,16 +72,23 @@ function createBot({ call, client, log = () => {}, gap = GAP_MS, ackMs = 60000, 
       if (o.ack < 0) return { id: m.id, ok: false, error: 'WhatsApp refused the message' };
       if (o.ack === 0) return { id: m.id, unconfirmed: true, error: 'WhatsApp did not confirm it' };
       return { id: m.id, ok: true };
-    } catch (e) { return { id: m.id, ok: false, error: e.message }; }
+    } catch (e) {
+      if (!PAGE_GONE.test(e.message)) return { id: m.id, ok: false, error: e.message };
+      broke(e.message);
+      // Once handed over it may have gone out, except when the page was already gone.
+      return handed && !/detached Frame/.test(e.message) ? { id: m.id, unconfirmed: true, error: 'WhatsApp did not confirm it' } : { id: m.id, retry: true };
+    }
   }
 
   async function step() {
+    if (st.status === 'ready' && !st.broken) await probe();
     const results = st.results;
-    const r = await call({ status: st.status, qr: st.qr, results, info: info() });
+    const r = await call({ status: st.broken || st.offlineSince ? 'starting' : st.status, qr: st.qr, results, info: info() });
     st.results = st.results.slice(results.length);
     if (r.logout) { log('Unlinked from the site'); await client.logout(); return 'restart'; }
+    if (st.broken && !st.results.length) return 'reload';
     for (const m of r.messages || []) {
-      await wait(gap);
+      if (!st.broken) await wait(gap);
       const x = await send(m);
       st.results = [...st.results, x];
       log(`Message ${m.id}: ${x.ok ? 'sent' : x.retry ? 'put back' : x.unconfirmed ? x.error : 'failed, ' + x.error}`);
@@ -118,6 +143,7 @@ async function main() {
       if (bot.st.status !== 'starting' && process.send) process.send('healthy');
     } catch (e) { log('Site not reachable: ' + e.message); }
     if (stopping && next !== 'again' && next !== 'restart') await quit();
+    if (next === 'reload') { log('Starting WhatsApp again'); await Promise.race([client.destroy().catch(() => {}), wait(10000)]); process.exit(1); }
     if (next === 'restart') { fs.rmSync(linked, { force: true }); process.exit(1); }
     if (bot.st.status === 'starting' && Date.now() - started > 5 * 60000) {
       if (client.pupPage && client.pupPage.url().includes('/login')) fs.rmSync(linked, { force: true });
