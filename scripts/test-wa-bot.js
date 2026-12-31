@@ -158,6 +158,16 @@ function setShop(plans, waAuto = {}) {
       await poll(t, ready(), pk('2027-01-10')); assert.equal(db.wa_messages.length, 40);
       assert.ok(db.wa_messages.slice(0, 30).every(m => m.kind === 'due0')); assert.equal(db.wa_messages.filter(m => m.kind === 'due0').length, 30);
     },
+    async 'messages go out until midnight, and none with the wrong day after it'() {
+      const t = await token(); const due = (i, d) => plan(i, { schedule: [{ n: 1, amount: 5000, dueDate: d, paid: false }] });
+      setShop([...Array.from({ length: 6 }, (_, i) => due(i, '2027-01-10')), due(50, '2027-01-12')]);
+      assert.equal((await poll(t, ready(), pk('2027-01-10', 23, 50))).messages.length, 5);
+      await lib.enqueue([{ phone: '03000000009', text: 'by hand' }], pk('2027-01-10', 23, 50));
+      const after = await poll(t, ready(), pk('2027-01-11', 0, 1));
+      assert.deepEqual(after.messages.map(m => m.text), ['by hand']); assert.equal(by('expired'), 2);
+      const next = await poll(t, ready(), pk('2027-01-11', 10, 5));
+      assert.equal(next.messages.length, 1); assert.match(next.messages[0].text, /قسط کی تاریخ (میں 1 دن|میں ایک دن|کل)/);
+    },
     async 'if queueing fails the message is lost, never doubled'() {
       const t = await token(); setShop([plan(1)]); failInsert = true;
       await assert.rejects(poll(t, ready(), pk('2027-01-10'))); failInsert = false;
