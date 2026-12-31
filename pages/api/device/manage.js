@@ -5,6 +5,7 @@ import { pokeDevices } from '../../../lib/fcm';
 import { SIM_MODES, simLabels, cleanSimNumber, simChanged } from '../../../lib/simLock';
 import { newCommand, pending } from '../../../lib/deviceCommands';
 import { lockCoverage } from '../../../lib/lockCoverage';
+import { lockBillMonth } from '../../../lib/closing';
 import { checkinMinutes } from '../../../lib/lockPro';
 
 // Owner-only. GET lists devices with live status + today's unlock code.
@@ -37,6 +38,7 @@ export default async function handler(req, res) {
       lat: dev.last_lat, lng: dev.last_lng, locAcc: dev.last_loc_acc, locAt: dev.last_loc_at,
       callMode: dev.call_mode || 'open', allowNumber: dev.allow_number || '',
       created: dev.created_at, claimed: dev.claimed,
+      billMonth: lockBillMonth(dev.created_at, (d.plans || []).find(x => x.id === dev.plan_id), (d.settings || {}).closings),
       planId: dev.plan_id, customerId: dev.customer_id, planHidden: !!dev.plan_hidden,
       appVersion: dev.app_version, locPerm: dev.loc_perm, instant: !!dev.push_token,
       simMode: dev.sim_mode || 'lock', simBaseline: dev.sim_baseline || [], simCurrent: dev.sim_current || null,

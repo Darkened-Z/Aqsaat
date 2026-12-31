@@ -718,6 +718,9 @@ export default class Devices extends React.Component {
 
   canDelete = (d) => !d.claimed || d.lastAction === 'release';
 
+  // A phone the app can't lock isn't charged for.
+  billable = (list) => list.filter(d => this.catOf(d) !== 'deleted' && d.created && !this.unmanaged(d));
+
   renderBilling = (list) => {
     const now = new Date();
     // Local (PKT) months: a phone set up just after midnight on the 1st belongs to the new month.
@@ -726,16 +729,16 @@ export default class Devices extends React.Component {
     const sel = this.state.billMonth || curKey;
     const rate = RATE_PER_DEVICE;
 
-    // Count registrations by the month each device was created (deleted excluded).
-    const billable = list.filter(d => this.catOf(d) !== 'deleted' && d.created);
+    const billable = this.billable(list);
     const byMonth = {};
-    billable.forEach(d => { const k = monthKey(new Date(d.created)); byMonth[k] = (byMonth[k] || 0) + 1; });
+    billable.forEach(d => { const k = d.billMonth; byMonth[k] = (byMonth[k] || 0) + 1; });
 
     // Month list from the earliest registration up to this month, newest first.
     const existing = Object.keys(byMonth).sort();
     let y = existing.length ? +existing[0].slice(0, 4) : now.getFullYear();
     let m = existing.length ? +existing[0].slice(5, 7) : now.getMonth() + 1;
-    const ey = now.getFullYear(), em = now.getMonth() + 1;
+    const lastKey = [curKey, ...existing].sort().pop();
+    const ey = +lastKey.slice(0, 4), em = +lastKey.slice(5, 7);
     const months = [];
     while (y < ey || (y === ey && m <= em)) { months.push(`${y}-${String(m).padStart(2, '0')}`); m++; if (m > 12) { m = 1; y++; } }
     months.reverse();
@@ -828,7 +831,7 @@ export default class Devices extends React.Component {
             <div style={{ width: bill.dev ? 170 : 100, textAlign: 'right', color: dueTotal ? C2.amber : C2.green, fontSize: 12.5 }}>{dueTotal ? money(dueTotal) + ' due' : '✓ All paid'}</div>
           </div>
         </div>
-        <div style={{ fontSize: 11.5, color: C2.mut, marginTop: 10 }}>One-time charge per phone, billed in the month it was registered (deleted ones excluded). Never charged again.</div>
+        <div style={{ fontSize: 11.5, color: C2.mut, marginTop: 10 }}>One-time charge per phone, billed in the month it was registered, or the next month if that one was already closed. Deleted phones and phones without a working lock are not charged.</div>
         {toast ? (
           <div onClick={() => this.setState({ billToast: null })} style={{ position: 'fixed', left: '50%', bottom: 28, transform: 'translateX(-50%)', zIndex: 10000, background: C2.green, color: '#fff', padding: '14px 20px', borderRadius: 14, boxShadow: '0 10px 30px rgba(0,0,0,.25)', textAlign: 'center', maxWidth: 'calc(100vw - 32px)', cursor: 'pointer' }}>
             <div style={{ fontSize: 16, fontWeight: 800 }}>🎉 Payment received</div>
@@ -871,7 +874,7 @@ export default class Devices extends React.Component {
     const list = devices || [];
     const counts = { all: 0, active: 0, locked: 0, released: 0, lost: 0, deleted: 0 };
     list.forEach(d => { const c = this.catOf(d); counts[c]++; if (c !== 'deleted') counts.all++; });
-    counts.billing = list.filter(d => this.catOf(d) !== 'deleted').length;
+    counts.billing = this.billable(list).length;
     const cov = this.state.coverage;
     counts.nolock = cov ? cov.unlocked.count : 0;
     const tabs = [['all', 'All'], ['active', 'Active'], ['locked', 'Locked'], ['nolock', '🔓 No lock'], ['released', 'Released'], ['lost', 'Lost'], ['deleted', 'Deleted'], ['billing', 'Billing']]
