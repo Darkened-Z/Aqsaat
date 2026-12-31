@@ -100,11 +100,11 @@ function setShop(plans, waAuto = {}) {
       setShop(Array.from({ length: 8 }, (_, i) => plan(i)));
       const l = await poll(t, ready(), pk('2027-01-13', 11)); assert.equal(l.messages.length, 5); assert.match(l.messages[0].text, /3 دن گزر/);
     },
-    async 'no more than 60 automatic messages a day'() {
-      const t = await token(); setShop(Array.from({ length: 90 }, (_, i) => plan(i)));
+    async 'no more than 100 automatic messages a day'() {
+      const t = await token(); setShop(Array.from({ length: 130 }, (_, i) => plan(i)));
       let got = 0;
       for (let m = 0; m < 120; m++) { const at = pk('2027-01-08', 11, m); if (m % 16 === 0) db.shops[0].updated_at = new Date(1e12 + ++touch).toISOString(); const r = await poll(t, ready(), at); got += r.messages.length; await poll(t, ready(r.messages.map(x => ({ id: x.id, ok: true }))), at + 20000).then(x => { got += x.messages.length; }); }
-      assert.equal(got, 60);
+      assert.equal(got, 100);
       let next = 0; for (let m = 0; m < 60; m++) { const r = await poll(t, ready(), pk('2027-01-09', 11, m)); next += r.messages.length; } assert.equal(next, 30);
     },
     async 'the version and log are kept, and a late check-in cannot undo the sent list'() {
@@ -151,6 +151,12 @@ function setShop(plans, waAuto = {}) {
       const id = db.wa_messages[0].id; await poll(t, ready([]), at + 1000); await poll(t, ready([{ id, ok: false, error: 'e' }]), at + 2000);
       await lib.enqueue(m, at + 3000); assert.equal(db.wa_messages.length, 4);
       await poll(t, ready(), at + 11 * 60000); await lib.enqueue(m, at + 11 * 60000); assert.equal(db.wa_messages.length, 5);
+    },
+    async 'on a full day the due today reminders go first'() {
+      const t = await token(); const due = (i, d) => plan(i, { schedule: [{ n: 1, amount: 5000, dueDate: d, paid: false }] });
+      setShop([...Array.from({ length: 50 }, (_, i) => due(i, '2027-01-12')), ...Array.from({ length: 30 }, (_, i) => due(100 + i, '2027-01-10'))]);
+      await poll(t, ready(), pk('2027-01-10')); assert.equal(db.wa_messages.length, 40);
+      assert.ok(db.wa_messages.slice(0, 30).every(m => m.kind === 'due0')); assert.equal(db.wa_messages.filter(m => m.kind === 'due0').length, 30);
     },
     async 'if queueing fails the message is lost, never doubled'() {
       const t = await token(); setShop([plan(1)]); failInsert = true;
