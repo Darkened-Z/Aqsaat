@@ -44,9 +44,10 @@ const tests = {
     const r = run(shop([plan([row(1, '2027-01-10')])]), pk('2027-01-10', 0, 30), live, { anyHour: true });
     assert.deepEqual(kinds(r).filter(k => k !== 'owner'), ['due0']);
   },
-  'customers are not messaged at night'() {
+  'reminders run from their start hour to midnight, receipts at any hour'() {
     const s = shop([plan([paid(1, '2027-01-10', '2027-01-10'), row(2, '2027-01-11')])]);
-    assert.deepEqual(kinds(run(s, pk('2027-01-10', 23))), ['owner']); assert.deepEqual(kinds(run(s, pk('2027-01-10', 7))), []);
+    const at = h => kinds(run(s, pk('2027-01-10', h))).filter(k => k !== 'owner').sort();
+    assert.deepEqual(at(23), ['due3', 'receipt']); assert.deepEqual(at(10), ['due3', 'receipt']); assert.deepEqual(at(9), ['receipt']); assert.deepEqual(at(1), ['receipt']);
   },
   'first run sends no old receipts'() {
     const r = run(shop([plan([paid(1, '2027-01-10', '2027-01-10')])]), pk('2027-01-10'), null);
