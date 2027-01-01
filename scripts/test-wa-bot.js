@@ -64,7 +64,7 @@ const pk = (d, h = 11, m = 0) => Date.parse(`${d}T00:00:00Z`) + (h - 5) * 360000
 const plan = (i, o = {}) => ({ id: 'pl_' + i, customerId: 'c1', status: 'active', down: 0, schedule: [{ n: 1, amount: 5000, dueDate: '2027-01-10', paid: false }], ...o });
 let touch = 0;
 function setShop(plans, waAuto = {}) {
-  db.shops = [{ id: 'aqsat-main', updated_at: new Date(1e12 + ++touch).toISOString(), data: { customers: [{ id: 'c1', name: 'Test', phone: '03000000001' }], products: [], plans, udpiEntries: [], settings: { waAuto: { enabled: true, ownerSummary: false, ...waAuto } } } }];
+  db.shops = [{ id: 'aqsat-main', updated_at: new Date(1e12 + ++touch).toISOString(), data: { customers: [{ id: 'c1', name: 'Test', phone: '03000000001' }], products: [], plans, udpiEntries: [], settings: { waAuto: { enabled: true, early: true, ownerSummary: false, ...waAuto } } } }];
 }
 
 (async () => {
@@ -181,7 +181,7 @@ function setShop(plans, waAuto = {}) {
       clock = Date.now(); await lib.poll(await lib.botByToken(t), ready(), Date.now());
       assert.ok((await api('whatsapp-send', msg)).ok); assert.ok((await api('whatsapp-send', msg)).ok);
       assert.deepEqual(log, ['whatsapp | WhatsApp message to Ali: قسط کی یاد دہانی۔']); log.length = 0;
-      const cfg = { enabled: true, reminders: true, receipts: true, monthly: true, ownerSummary: false, udhar: false, ownerPhone: '', reminderHour: 10, summaryHour: 21 };
+      const cfg = { enabled: true, reminders: true, early: true, receipts: true, monthly: true, ownerSummary: false, udhar: false, ownerPhone: '', reminderHour: 10, summaryHour: 21 };
       await api('automation', cfg); assert.equal(log.length, 0);
       await api('automation', { ...cfg, enabled: false, reminderHour: 9 });
       assert.deepEqual(log, ['whatsapp | WA Automation: Automatic messages ON → OFF, Reminders from 10:00 → 9:00']); log.length = 0;

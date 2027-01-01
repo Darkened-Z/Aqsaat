@@ -8,7 +8,7 @@ const paid = (n, dueDate, paidDate, amountPaid = 5000) => row(n, dueDate, { paid
 const plan = (schedule, o = {}) => ({ id: 'pl_test', customerId: 'c1', productId: 'p1', voucherNo: 'V1', down: 10000, status: 'active', schedule, ...o });
 const shop = (plans, waAuto = {}, extra = {}) => ({
   customers: [{ id: 'c1', name: 'Test Customer', phone: '0300 0000001' }], products: [{ id: 'p1', name: 'Phone X' }], plans,
-  settings: { businessName: 'Test Shop ', waAuto: { enabled: true, ownerPhone: '03000000009', ...waAuto } }, ...extra,
+  settings: { businessName: 'Test Shop ', waAuto: { enabled: true, early: true, ownerPhone: '03000000009', ...waAuto } }, ...extra,
 });
 const nights = Object.fromEntries(Array.from({ length: 60 }, (_, i) => ['owner:' + new Date(Date.UTC(2026, 11, 1 + i)).toISOString().slice(0, 10), '2027-01-10']));
 delete nights['owner:2027-01-10'];
@@ -27,6 +27,11 @@ const tests = {
       r.messages.forEach(m => seen.push(`${i}:${m.kind}`)); state = mark(r);
     }
     assert.deepEqual(seen, ['7:due3', '10:due0', '13:late3']);
+  },
+  'with early reminders off only the due day and 3 days late go out'() {
+    const pl = plan([row(1, '2027-01-10')]); const on = d => kinds(run(shop([pl], { ownerSummary: false, early: false }), pk('2027-01-' + d)));
+    assert.deepEqual(['07', '08', '09', '10', '13'].map(on), [[], [], [], ['due0'], ['late3']]);
+    const s = shop([pl], { ownerSummary: false }); delete s.settings.waAuto.early; assert.deepEqual(kinds(run(s, pk('2027-01-08'))), []);
   },
   'a missed day is caught up with the true day count'() {
     const r = run(shop([plan([row(1, '2027-01-10')])]), pk('2027-01-08'));

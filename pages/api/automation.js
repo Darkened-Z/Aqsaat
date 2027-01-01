@@ -4,8 +4,8 @@ import { supabaseAdmin, SHOP_ID } from '../../lib/serverAuth';
 import { config, DEFAULTS } from '../../lib/waAutomation';
 import { dropAutomatic } from '../../lib/waBot';
 
-const BOOLS = ['enabled', 'reminders', 'receipts', 'monthly', 'ownerSummary', 'udhar'];
-const LABELS = { enabled: 'Automatic messages', reminders: 'Due reminders', receipts: 'Receipts', monthly: 'Monthly statement', ownerSummary: 'Owner summary', udhar: 'Udhar reminders', ownerPhone: 'Owner number', reminderHour: 'Reminders from', summaryHour: 'Summary at' };
+const BOOLS = ['enabled', 'reminders', 'early', 'receipts', 'monthly', 'ownerSummary', 'udhar'];
+const LABELS = { enabled: 'Automatic messages', reminders: 'Due reminders', early: 'Early reminders', receipts: 'Receipts', monthly: 'Monthly statement', ownerSummary: 'Owner summary', udhar: 'Udhar reminders', ownerPhone: 'Owner number', reminderHour: 'Reminders from', summaryHour: 'Summary at' };
 const show = v => (v === true ? 'ON' : v === false ? 'OFF' : typeof v === 'number' ? v + ':00' : v || 'empty');
 
 // Owner-only. Reads/saves the WhatsApp automation settings (settings.waAuto). The
