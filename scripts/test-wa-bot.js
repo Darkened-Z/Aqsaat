@@ -187,6 +187,19 @@ function setShop(plans, waAuto = {}) {
       assert.deepEqual(log, ['whatsapp | WA Automation: Automatic messages ON → OFF, Reminders from 10:00 → 9:00']); log.length = 0;
       await api('whatsapp-status', { action: 'disconnect' }); await api('whatsapp-status', { action: 'new-token' }); assert.equal(log.length, 2);
     },
+    async 'ticks that came while the PC was off are looked up later'() {
+      const t = await token(); setShop([plan(1)]); const r = await poll(t, ready(), pk('2027-01-10')); const m = r.messages[0];
+      await poll(t, ready([{ id: m.id, ok: true }]), pk('2027-01-10', 11, 1));
+      assert.equal((await poll(t, ready(), pk('2027-01-10', 11, 2))).check, undefined);
+      const c = (await poll(t, { ...ready(), check: true }, pk('2027-01-10', 11, 2))).check; assert.deepEqual(c, [{ ...c[0], id: m.id, phone: m.phone, text: m.text }]);
+      assert.equal((await poll(t, { ...ready(), check: true }, pk('2027-01-14', 11))).check?.length || 0, 0);
+      const on = {}, calls = [], logs = []; const acks = { a: 2, b: 1, c: 0 }; const list = [...'abcde'].map((p, i) => ({ id: i + 1, phone: p, text: 'hi\n' }));
+      const client = { on: (e, f) => { on[e] = f; }, getState: async () => 'CONNECTED', getNumberId: async p => ({ _serialized: p }), sendMessage: async () => assert.fail('must not send'), getChatById: async p => { if (p === 'e') throw new Error('odd'); return { fetchMessages: async () => (p === 'd' ? [{ body: 'other', ack: 3 }] : [{ body: 'hi', ack: acks[p] }, { body: 'x', ack: 3 }]) }; } };
+      const bot = createBot({ client, gap: 0, log: x => logs.push(x), call: async b => { calls.push(structuredClone(b)); return { messages: [], check: b.check ? list : undefined }; } });
+      assert.equal(await bot.step(), 'wait'); assert.ok(!calls[0].check); on.ready(); assert.equal(await bot.step(), 'again'); assert.equal(await bot.step(), 'wait');
+      assert.deepEqual(calls.map(x => x.check), [false, true, false]); assert.deepEqual(calls[2].results, [{ id: 1, delivered: true }]);
+      assert.deepEqual(logs.slice(1), ['Message 1: delivered', 'Message 2: not on the phone yet', 'Message 3: never left this PC', 'Message 4: not found in WhatsApp', 'Message 5: could not be looked up, odd']);
+    },
     async 'if queueing fails the message is lost, never doubled'() {
       const t = await token(); setShop([plan(1)]); failInsert = true;
       await assert.rejects(poll(t, ready(), pk('2027-01-10'))); failInsert = false;

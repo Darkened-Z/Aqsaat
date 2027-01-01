@@ -4,7 +4,7 @@ import { supabase, SHOP_ID } from '../lib/supabase';
 import { buildQueue } from '../lib/waAutomation';
 
 const KINDS = { receipt: 'Receipt', due3: 'Due in 3 days', due0: 'Due today', late3: '3 days late', monthly: 'Monthly statement', owner: 'Owner summary', udhar: 'Udhar reminder', manual: 'Sent by hand' };
-const STATES = { queued: 'Waiting', sending: 'Sending', sent: 'Sent', delivered: 'Delivered', failed: 'Failed', unknown: 'Not confirmed', expired: 'Too old, skipped', cancelled: 'Cancelled' };
+const STATES = { queued: 'Waiting', sending: 'Sending', sent: 'Sent, not on the phone yet', delivered: 'Delivered', failed: 'Failed', unknown: 'Not confirmed', expired: 'Too old, skipped', cancelled: 'Cancelled' };
 // What Meta's official API would charge: its Pakistan utility rate from 2026-10-01, a
 // 280 rupee dollar, then 0.5% income tax, 4% bank fee with 16% tax on it, 16% Punjab tax.
 const API_RS = 0.015 * 280;
@@ -167,7 +167,7 @@ export class Automation extends React.Component {
             {this.state.log.map(m => (
               <div key={m.id} style={{ borderTop: '1px solid ' + C.line, padding: '7px 0', fontSize: 13, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <b>{KINDS[m.kind] || m.kind}</b><span>{m.phone}</span>
-                <span style={{ marginLeft: 'auto', fontWeight: 700, color: ['sent', 'delivered'].includes(m.status) ? C.green : ['failed', 'unknown'].includes(m.status) ? C.red : C.mut }}>{STATES[m.status] || m.status}</span>
+                <span style={{ marginLeft: 'auto', fontWeight: 700, color: m.status === 'delivered' ? C.green : m.status === 'sent' ? C.amber : ['failed', 'unknown'].includes(m.status) ? C.red : C.mut }}>{STATES[m.status] || m.status}</span>
                 <span style={{ color: C.mut }}>{ago(m.done_at || m.created_at)}</span>
                 {m.error ? <span style={{ flexBasis: '100%', color: C.mut }}>{m.error}</span> : null}
               </div>
