@@ -95,7 +95,8 @@ export class Automation extends React.Component {
           <div style={{ fontSize: 13, color: botColor, fontWeight: 700 }}>{botLine}</div>
         </div>
         <div style={card}>
-          {toggle('reminders', 'Due reminders — 3 days before, on the day, 3 days late', 'قسط کی یاد دہانی')}
+          {toggle('reminders', 'Due reminders, on the day and 3 days late', 'قسط کی یاد دہانی')}
+          {toggle('early', 'Early reminders, 3 days before the due date (needs Due reminders on)', 'تاریخ سے پہلے یاد دہانی')}
           {toggle('receipts', 'Receipt when an installment is marked paid', 'ادائیگی کی رسید')}
           {toggle('monthly', 'Monthly statement on the 1st to every active customer', 'ماہانہ حساب')}
           {toggle('udhar', 'Udhar reminders every Monday, to people with a reminder date or a late entry', 'ادھار کی یاد دہانی')}
