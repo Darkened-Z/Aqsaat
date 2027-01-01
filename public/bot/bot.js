@@ -3,7 +3,7 @@
 // and replaces it when a new version is on the site.
 const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawn } = require('child_process');
 
 const POLL_MS = 30000;
 const QR_POLL_MS = 8000;
@@ -28,6 +28,16 @@ function closeLeftovers(session) {
       "Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'msedge.exe' -or $_.Name -eq 'chrome.exe') -and $_.CommandLine -and $_.CommandLine.Contains($env:BOT_SESSION) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"],
     { env: { ...process.env, BOT_SESSION: session }, windowsHide: true, timeout: 30000 });
   } catch (e) { /* nothing left to close */ }
+}
+
+// Windows does not go to sleep by itself while this runs. The screen can still turn
+// off, and it ends with the bot. Closing the lid or shutting down works as usual.
+function stayAwake(log) {
+  const ps = "$t = Add-Type -PassThru -Name Power -Namespace Aqsaat -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint f);'; if ($t::SetThreadExecutionState([uint32]2147483649)) { 'awake' } else { 'refused' }; Wait-Process -Id $env:BOT_PID -ErrorAction SilentlyContinue";
+  const child = spawn('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { env: { ...process.env, BOT_PID: String(process.pid) }, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  child.stdout.on('data', d => log(/awake/.test(d) ? 'Keeping this PC awake' : 'Could not keep this PC awake'));
+  child.on('error', () => log('Could not keep this PC awake'));
+  return child;
 }
 
 function createBot({ call, client, log = () => {}, gap = GAP_MS, ackMs = 60000, probeMs = PROBE_MS, offlineMs = OFFLINE_MS, checkMs = CHECK_MS, info = () => undefined }) {
@@ -162,6 +172,7 @@ async function main() {
   const started = Date.now();
   client.initialize().catch(e => { log('Could not start WhatsApp: ' + e.message); process.exit(1); });
   log('Bot started' + (version && ', version ' + version));
+  stayAwake(log);
   for (;;) {
     let next = 'wait';
     try {
@@ -180,5 +191,5 @@ async function main() {
   }
 }
 
-module.exports = { createBot, browserPath };
+module.exports = { createBot, browserPath, stayAwake };
 if (require.main === module) main();
