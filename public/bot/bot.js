@@ -10,6 +10,7 @@ const QR_POLL_MS = 8000;
 const GAP_MS = 8000;          // a steady, human pace between messages
 const PROBE_MS = 20000;
 const OFFLINE_MS = 5 * 60000;
+const CHECK_MS = 10 * 60000;
 // The hidden page can die, often when the internet drops, without WhatsApp saying so.
 const PAGE_GONE = /detached|closed|destroyed|crash|Protocol error|find context|timed out|not answering/i;
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -29,7 +30,7 @@ function closeLeftovers(session) {
   } catch (e) { /* nothing left to close */ }
 }
 
-function createBot({ call, client, log = () => {}, gap = GAP_MS, ackMs = 60000, probeMs = PROBE_MS, offlineMs = OFFLINE_MS, info = () => undefined }) {
+function createBot({ call, client, log = () => {}, gap = GAP_MS, ackMs = 60000, probeMs = PROBE_MS, offlineMs = OFFLINE_MS, checkMs = CHECK_MS, info = () => undefined }) {
   const st = { status: 'starting', qr: null, results: [], broken: false, offlineSince: 0 };
   client.on('qr', qr => { if (st.status !== 'qr') log('Waiting for the QR scan'); st.status = 'qr'; st.qr = qr; });
   client.on('ready', () => { st.status = 'ready'; st.qr = null; log('WhatsApp connected'); });
@@ -80,10 +81,34 @@ function createBot({ call, client, log = () => {}, gap = GAP_MS, ackMs = 60000, 
     }
   }
 
+  // Ticks that came while this PC was off are not announced, so they are looked up.
+  const looked = new Map();
+  let checkAt = 0;
+  async function check(list) {
+    for (const m of list) {
+      if (st.broken) return;
+      try {
+        const to = await client.getNumberId(m.phone);
+        const chat = to && await client.getChatById(to._serialized);
+        const mine = chat ? (await chat.fetchMessages({ limit: 10, fromMe: true })).filter(x => String(x.body).trim() === String(m.text).trim()) : [];
+        const ack = mine.length ? Math.max(...mine.map(x => x.ack || 0)) : null;
+        if (ack >= 2) st.results = [...st.results, { id: m.id, delivered: true }];
+        if (looked.get(m.id) !== ack) log(`Message ${m.id}: ${ack === null ? 'not found in WhatsApp' : ack >= 2 ? 'delivered' : ack === 1 ? 'not on the phone yet' : 'never left this PC'}`);
+        looked.set(m.id, ack);
+      } catch (e) {
+        if (PAGE_GONE.test(e.message)) return broke(e.message);
+        log(`Message ${m.id}: could not be looked up, ${e.message}`);
+      }
+    }
+  }
+
   async function step() {
     if (st.status === 'ready' && !st.broken) await probe();
     const results = st.results;
-    const r = await call({ status: st.broken || st.offlineSince ? 'starting' : st.status, qr: st.qr, results, info: info() });
+    const up = st.status === 'ready' && !st.broken && !st.offlineSince;
+    const due = up && Date.now() >= checkAt;
+    const r = await call({ status: up || st.status !== 'ready' ? st.status : 'starting', qr: st.qr, results, info: info(), check: due });
+    if (due) checkAt = Date.now() + checkMs;
     st.results = st.results.slice(results.length);
     if (r.logout) { log('Unlinked from the site'); await client.logout(); return 'restart'; }
     if (st.broken && !st.results.length) return 'reload';
@@ -93,6 +118,7 @@ function createBot({ call, client, log = () => {}, gap = GAP_MS, ackMs = 60000, 
       st.results = [...st.results, x];
       log(`Message ${m.id}: ${x.ok ? 'sent' : x.retry ? 'put back' : x.unconfirmed ? x.error : 'failed, ' + x.error}`);
     }
+    await check(r.check || []);
     return st.results.length ? 'again' : 'wait';
   }
   return { st, step };
