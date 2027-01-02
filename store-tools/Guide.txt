@@ -6,6 +6,7 @@
 اس فولڈر میں:
   - LockPhone.bat      ← یہ چلانی ہے
   - msg.ps1            ← اردو پیغامات (اسے نہ ہٹائیں)
+  - findphone.ps1      ← فون ڈھونڈتی ہے (اسے نہ ہٹائیں)
   - یہ گائیڈ (اردو + انگریزی)
 
 ایک دفعہ کی تیاری (صرف پہلی بار):
@@ -44,7 +45,8 @@
     ورنہ فون لاک نہیں ہو سکے گا۔
   - عام وجہ: فون پر کوئی اکاؤنٹ موجود ہے (Google / Xiaomi / Vivo وغیرہ)۔
     Settings > Accounts سے ہٹائیں یا دوبارہ Factory Reset کریں۔
-  - "Phone found" نہ آئے: کیبل بدلیں، اور فون پر Allow دبایا ہے یہ چیک کریں۔
+  - "Phone found" نہ آئے: اسکرین پر پیلے رنگ میں اور اردو پیغام میں
+    وجہ لکھی آئے گی۔ اسے ٹھیک کریں، ٹول خود آگے چل پڑے گا۔
   - پھر بھی نہ چلے تو اس اسکرین کی تصویر مالک کو بھیجیں۔
 
 -----------------------------------------------------
@@ -64,6 +66,7 @@
 In this folder:
   - LockPhone.bat      <- run this
   - msg.ps1            <- the Urdu messages (keep it next to LockPhone.bat)
+  - findphone.ps1      <- finds the phone (keep it next to LockPhone.bat)
   - this guide (Urdu + English)
 
 ONE-TIME SETUP
@@ -95,8 +98,8 @@ IF IT SAYS "IT DID NOT WORK" OR "STOP"
     phone: it would show in Devices but could never be locked.
   - Usually an account is still on the phone (Google / Xiaomi / Vivo etc.).
     Remove it in Settings > Accounts, or factory reset again.
-  - "Phone found" never appears: try another cable and check you
-    tapped Allow on the phone.
+  - "Phone found" does not appear: the yellow text and the Urdu message
+    say why. Fix that and the tool goes on by itself.
   - Still failing: send a photo of the screen to the owner.
 
 REMEMBER
