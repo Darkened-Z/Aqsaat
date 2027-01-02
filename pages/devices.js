@@ -12,7 +12,8 @@ const C = { green: '#0f6b4b', red: '#b91c1c', amber: '#b45309', ink: '#1a2b1f', 
 // public/device-lock.apk (what phones self-update to) moves to it.
 const APK_URL = 'https://aqsaat.vercel.app/device-lock-setup.apk';
 const APK_CHECKSUM = 'rMUF7bdAJ91h_LKXg2yQqLhwJq5mdQlXX-eWPh3qmMk';
-const RATE_PER_DEVICE = 700;
+// Rs per phone by billing month; months before the rise keep the old rate.
+const ratePerDevice = (month) => (month >= '2027-01' ? 800 : 700);
 
 const appVersionName = (code) => 'v1.' + (code - 1);
 
@@ -727,7 +728,6 @@ export default class Devices extends React.Component {
     const monthKey = (dt) => dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0');
     const curKey = monthKey(now);
     const sel = this.state.billMonth || curKey;
-    const rate = RATE_PER_DEVICE;
 
     const billable = this.billable(list);
     const byMonth = {};
@@ -750,19 +750,20 @@ export default class Devices extends React.Component {
     const C2 = C;
     const bill = this.state.bill || { payments: {} };
     const pay = (k) => bill.payments[k];
-    const left = (k) => Math.max(0, (byMonth[k] || 0) * rate - ((pay(k) || {}).amount || 0));
+    const amount = (k) => (byMonth[k] || 0) * ratePerDevice(k);
+    const left = (k) => Math.max(0, amount(k) - ((pay(k) || {}).amount || 0));
     const paidTotal = Object.values(bill.payments).reduce((a, p) => a + p.amount, 0);
     const dueTotal = months.reduce((a, k) => a + left(k), 0);
     const dueMonths = months.filter(k => left(k) > 0);
     const when = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
     const status = (k, big) => {
-      const p = pay(k), owed = (byMonth[k] || 0) * rate;
+      const p = pay(k), owed = amount(k);
       if (!owed && !p) return <span style={{ color: C2.mut }}>—</span>;
       if (p && !left(k)) return <span onClick={e => { e.stopPropagation(); this.celebrate(true); }} title={'Paid ' + when(p.paidAt) + ' — tap to celebrate again'} style={{ display: 'inline-block', background: '#e8f5ee', color: C2.green, fontWeight: 800, fontSize: big ? 13 : 11.5, padding: big ? '4px 10px' : '2px 8px', borderRadius: 20, cursor: 'pointer', whiteSpace: 'nowrap' }}>✓ Paid</span>;
       return <span style={{ display: 'inline-block', background: '#fdf3e1', color: C2.amber, fontWeight: 800, fontSize: big ? 13 : 11.5, padding: big ? '4px 10px' : '2px 8px', borderRadius: 20, whiteSpace: 'nowrap' }}>{p ? money(left(k)) + ' left' : 'Due'}</span>;
     };
     const devBtn = (k) => !bill.dev || !((byMonth[k] || 0) || pay(k)) ? null : (
-      <button onClick={e => { e.stopPropagation(); const p = pay(k); if (p && !left(k)) { if (confirm('Undo payment for ' + label(k) + '?')) this.markPaid(k, 0, false); } else this.markPaid(k, (byMonth[k] || 0) * rate, true); }}
+      <button onClick={e => { e.stopPropagation(); const p = pay(k); if (p && !left(k)) { if (confirm('Undo payment for ' + label(k) + '?')) this.markPaid(k, 0, false); } else this.markPaid(k, amount(k), true); }}
         style={{ marginLeft: 6, border: '1px solid ' + C2.line, background: '#fff', borderRadius: 6, fontSize: 11, padding: '2px 7px', cursor: 'pointer', color: C2.mut }}>{pay(k) && !left(k) ? 'Undo' : 'Mark paid'}</button>
     );
     const toast = this.state.billToast;
@@ -773,7 +774,7 @@ export default class Devices extends React.Component {
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end', marginBottom: 16 }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
               {months.map(k => {
-                const on = k === sel, paid = pay(k) && !left(k), owed = (byMonth[k] || 0) * rate;
+                const on = k === sel, paid = pay(k) && !left(k), owed = amount(k);
                 return (
                   <button key={k} onClick={() => this.setState({ billMonth: k === curKey ? '' : k })} style={{ padding: '8px 14px', borderRadius: 10, border: '1px solid ' + (on ? C2.green : C2.line), background: on ? C2.green : '#fff', color: on ? '#fff' : C2.ink, fontWeight: 700, fontSize: 13, cursor: 'pointer' }}>
                     {k === curKey ? 'This month · ' : ''}{label(k)}
@@ -784,7 +785,7 @@ export default class Devices extends React.Component {
             </div>
             <div style={{ marginLeft: 'auto', textAlign: 'right' }}>
               <div style={{ fontSize: 12, color: C2.mut, marginBottom: 4 }}>Rate per device (one-time)</div>
-              <div style={{ fontSize: 16, fontWeight: 800, color: C2.ink }}>{money(rate)}</div>
+              <div style={{ fontSize: 16, fontWeight: 800, color: C2.ink }}>{money(ratePerDevice(sel))}</div>
             </div>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 12 }}>
@@ -794,7 +795,7 @@ export default class Devices extends React.Component {
             </div>
             <div style={{ background: '#fff', border: '1px solid ' + C.line, borderRadius: 8, padding: 16 }}>
               <div style={{ fontSize: 12, color: C2.mut, marginBottom: 4 }}>Amount for {label(sel)}</div>
-              <div style={{ fontSize: 30, fontWeight: 800, color: pay(sel) && !left(sel) ? C2.green : C2.amber }}>{money(selCount * rate)}</div>
+              <div style={{ fontSize: 30, fontWeight: 800, color: pay(sel) && !left(sel) ? C2.green : C2.amber }}>{money(amount(sel))}</div>
               <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>{status(sel, true)}{pay(sel) ? <span style={{ fontSize: 11.5, color: C2.mut, marginLeft: 4 }}>on {when(pay(sel).paidAt)}</span> : null}{devBtn(sel)}</div>
             </div>
             <div style={{ background: '#fff', border: '1px solid ' + C2.line, borderRadius: 8, padding: 16 }}>
@@ -820,14 +821,14 @@ export default class Devices extends React.Component {
             <div key={k} onClick={() => this.setState({ billMonth: k })} style={{ display: 'flex', fontSize: 13.5, padding: '11px 16px', borderBottom: '1px solid ' + C2.line, cursor: 'pointer', background: k === sel ? '#f2f2f2' : '#fff' }}>
               <div style={{ flex: 1, fontWeight: k === sel ? 700 : 500 }}>{label(k)}{k === curKey ? <span style={{ color: C2.green, fontSize: 11, marginLeft: 6 }}>this month</span> : null}</div>
               <div style={{ width: 90, textAlign: 'right', fontWeight: 700 }}>{byMonth[k] || 0}</div>
-              <div style={{ width: 110, textAlign: 'right', color: pay(k) && !left(k) ? C2.green : C2.amber, fontWeight: 700 }}>{money((byMonth[k] || 0) * rate)}</div>
+              <div style={{ width: 110, textAlign: 'right', color: pay(k) && !left(k) ? C2.green : C2.amber, fontWeight: 700 }}>{money(amount(k))}</div>
               <div style={{ width: bill.dev ? 170 : 100, textAlign: 'right' }}>{status(k)}{devBtn(k)}</div>
             </div>
           ))}
           <div style={{ display: 'flex', fontSize: 14, fontWeight: 800, padding: '13px 16px', background: '#faf8f1' }}>
             <div style={{ flex: 1 }}>Total</div>
             <div style={{ width: 90, textAlign: 'right' }}>{total}</div>
-            <div style={{ width: 110, textAlign: 'right', color: C2.amber }}>{money(total * rate)}</div>
+            <div style={{ width: 110, textAlign: 'right', color: C2.amber }}>{money(months.reduce((a, k) => a + amount(k), 0))}</div>
             <div style={{ width: bill.dev ? 170 : 100, textAlign: 'right', color: dueTotal ? C2.amber : C2.green, fontSize: 12.5 }}>{dueTotal ? money(dueTotal) + ' due' : '✓ All paid'}</div>
           </div>
         </div>
