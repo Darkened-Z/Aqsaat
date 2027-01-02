@@ -46,7 +46,8 @@ echo  Press OK on the Urdu message when the phone is connected...
 echo(
 echo  Looking for the phone...
 "%ADB%" start-server >nul 2>&1
-"%ADB%" wait-for-device
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0findphone.ps1" "%ADB%"
+if not !errorlevel!==0 ( echo  Could not look for the phone. Extract the whole ZIP again and retry. & pause & exit /b )
 echo  Phone found. Checking for accounts...
 REM An account on the phone makes Android refuse the lock step, so stop before installing anything.
 "%ADB%" shell dumpsys account > "%~dp0accounts.txt" 2>&1
